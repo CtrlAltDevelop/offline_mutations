@@ -1,11 +1,11 @@
 {
-    "name": "offline_mutations_example",
-    "short_name": "offline_mutations_example",
+    "name": "offline_mutations demo",
+    "short_name": "offline_mutations",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Demo of offline_mutations, a persistent offline outbox with per-entity ordering. Switch a fake server offline and watch queued writes arrive in order.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
