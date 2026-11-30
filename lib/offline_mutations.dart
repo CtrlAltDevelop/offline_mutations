@@ -1,0 +1,6 @@
+/// A persistent, ordered outbox for writes made while offline.
+library;
+
+export 'src/mutation.dart';
+export 'src/mutation_store.dart';
+export 'src/offline_queue.dart';
