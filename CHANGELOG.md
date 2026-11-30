@@ -1,3 +1,9 @@
+## 0.1.1
+
+- fix: the example app's web page now has its own title, description and
+  manifest names instead of the Flutter template's
+- ci: publish to pub.dev from a version tag with automated publishing
+
 ## 0.1.0
 
 - feat: `OfflineQueue`, a persistent outbox with per-entity ordering and
