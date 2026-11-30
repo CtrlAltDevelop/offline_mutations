@@ -1,0 +1,190 @@
+# offline_mutations
+
+[![pub package](https://img.shields.io/pub/v/offline_mutations.svg)](https://pub.dev/packages/offline_mutations)
+[![pub points](https://img.shields.io/pub/points/offline_mutations)](https://pub.dev/packages/offline_mutations/score)
+[![CI](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml/badge.svg)](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml)
+[![license: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/CtrlAltDevelop/offline_mutations/blob/main/LICENSE)
+[![live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ctrlaltdevelop.github.io/offline_mutations/)
+[![Dart](https://img.shields.io/badge/Dart-%5E3.14-0175C2?logo=dart&logoColor=white)](https://dart.dev)
+[![last commit](https://img.shields.io/github/last-commit/CtrlAltDevelop/offline_mutations)](https://github.com/CtrlAltDevelop/offline_mutations/commits)
+
+A persistent outbox for writes made while offline, for Dart and Flutter.
+
+**[Try the live demo](https://ctrlaltdevelop.github.io/offline_mutations/)**:
+switch a fake server offline, queue edits, and watch them arrive in order.
+
+Most offline queues are a bag of retryable tasks. This one understands
+**ordering**: "create note 1" must reach the server before "rename note 1",
+but "create note 2" should not wait for either.
+
+> **Note**
+>
+> The queue does not detect connectivity, and connectivity is a poor signal
+> anyway: being "online" does not mean your server is reachable. You decide
+> when to call `flush()`; failures are retried on the next call.
+
+## Features
+
+- **Per-entity ordering.** Mutations with the same `entityKey` run strictly in
+  order. A transient failure pauses only that entity.
+- **Parallel across entities.** Different keys flush concurrently.
+- **Idempotency keys.** Every mutation has an `id` to send as your
+  `Idempotency-Key`, so a retry after a lost response is safe.
+- **Survives restarts.** Pending mutations are stored and reloaded.
+- **Bounded retries.** `maxAttempts`, or throw `PermanentFailure` for errors
+  like HTTP 422 that can never succeed.
+- **No dependencies**, and no platform code.
+
+## Platform support
+
+| | Android | iOS | macOS | Web | Linux | Windows |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: |
+| `OfflineQueue`, `InMemoryMutationStore` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `JsonFileMutationStore` | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+
+On the web, implement `MutationStore` on top of `shared_preferences`, IndexedDB
+or similar. See [Storage](#storage).
+
+## Requirements
+
+- Dart `^3.14.0`
+- Flutter is optional
+
+## Installation
+
+```bash
+dart pub add offline_mutations
+# or, in a Flutter app
+flutter pub add offline_mutations
+```
+
+## Usage
+
+```dart
+import 'dart:io';
+
+import 'package:offline_mutations/io.dart';
+import 'package:offline_mutations/offline_mutations.dart';
+
+final queue = OfflineQueue(
+  store: JsonFileMutationStore(File('${dir.path}/outbox.json')),
+  handler: (m) async {
+    final res = await api.post(
+      '/${m.type}',
+      body: m.payload,
+      headers: {'Idempotency-Key': m.id},
+    );
+    if (res.statusCode == 422) throw PermanentFailure(res.body);
+    if (res.statusCode >= 500) throw Exception('server error');
+  },
+  onDropped: (m, error) => log('gave up on $m: $error'),
+);
+
+await queue.enqueue(type: 'notes/create', entityKey: 'note:1');
+await queue.enqueue(
+  type: 'notes/rename',
+  entityKey: 'note:1',
+  payload: {'title': 'Hello'},
+);
+
+await queue.flush(); // on app start, on reconnect, or from a timer
+```
+
+`flush()` is safe to call as often as you like. Overlapping calls share one run,
+and mutations enqueued while it runs are picked up before it returns.
+
+### Flush when the network comes back
+
+With [`connectivity_plus`](https://pub.dev/packages/connectivity_plus):
+
+```dart
+Connectivity().onConnectivityChanged.listen((results) {
+  if (!results.contains(ConnectivityResult.none)) {
+    queue.flush().catchError((Object e) => log('flush failed: $e'));
+  }
+});
+```
+
+## How it works
+
+```text
+note:1   create ──▶ rename ──▶ delete      one at a time, in order
+note:2   create ──▶ rename                 in parallel with note:1
+note:3   create                            in parallel with both
+```
+
+What your `handler` does decides each mutation's fate:
+
+| Handler | Result |
+| --- | --- |
+| returns normally | removed from the queue |
+| throws `PermanentFailure` | dropped now, `onDropped` is called |
+| throws any other `Exception` | stays queued, its entity waits for the next `flush()` |
+| fails `maxAttempts` times | dropped, `onDropped` is called, the entity continues |
+
+## Storage
+
+| Store | Import | Use |
+| --- | --- | --- |
+| `InMemoryMutationStore` | `offline_mutations.dart` | tests, in-session retries |
+| `JsonFileMutationStore` | `io.dart` | mobile and desktop |
+
+Implement `MutationStore` (`load` / `save`) to use Drift, Hive,
+`shared_preferences` or anything else:
+
+```dart
+class MyStore implements MutationStore {
+  @override
+  Future<List<Mutation>> load() async { /* read, then Mutation.fromJson */ }
+
+  @override
+  Future<void> save(List<Mutation> mutations) async { /* write toJson */ }
+}
+```
+
+## Guarantees
+
+- **At-least-once.** If a send succeeds but saving its removal fails, the
+  mutation stays queued and is sent again. Always pass `Mutation.id` to your
+  server as the idempotency key.
+- **Disk errors surface.** `enqueue` and `flush` throw when the store fails,
+  and memory is rolled back to what is on disk.
+- **Corrupt queue files throw** a `FormatException` instead of being silently
+  discarded. Catch it, move the file aside, and call the method again.
+- Errors thrown by `onDropped` go to the zone's uncaught-error handler and
+  never stop the queue.
+
+## Limits
+
+- The whole queue is rewritten on every change, which is fine for hundreds of
+  mutations, not millions.
+- There is no built-in backoff timer or connectivity listener.
+
+## Example app
+
+Run it in your browser at the
+[live demo](https://ctrlaltdevelop.github.io/offline_mutations/), or from
+[`example/`](example). It is a Flutter app with three pages and a fake server
+you can switch offline:
+
+- **Notes:** an online/offline switch, a "server rejects" switch, and three
+  notes with create / rename / delete buttons. You see what the server applied.
+- **Queue:** pending mutations grouped by entity, in send order, with retry
+  counts.
+- **Log:** queued, sent, failed and dropped events as they happen.
+
+Queue `create` then `rename` on one note and `create` on another while offline,
+then go online: the first note's mutations arrive in order while the second
+note flushes in parallel.
+
+```bash
+cd example && flutter run
+```
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+BSD 3-Clause. See [LICENSE](LICENSE).
