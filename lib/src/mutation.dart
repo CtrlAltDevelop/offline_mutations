@@ -15,20 +15,19 @@ final class Mutation {
     Map<String, Object?> payload = const {},
     this.attempts = 0,
     DateTime? createdAt,
-  })  : payload = Map.unmodifiable(payload),
-        createdAt = createdAt ?? DateTime.now().toUtc();
+  }) : payload = Map.unmodifiable(payload),
+       createdAt = createdAt ?? DateTime.now().toUtc();
 
   /// Reads a mutation written by [toJson]; throws [FormatException] otherwise.
   factory Mutation.fromJson(Map<String, Object?> json) {
-    if (json
-        case {
-          'id': final String id,
-          'entityKey': final String entityKey,
-          'type': final String type,
-          'payload': final Map<String, Object?> payload,
-          'attempts': final int attempts,
-          'createdAt': final String createdAt,
-        }) {
+    if (json case {
+      'id': final String id,
+      'entityKey': final String entityKey,
+      'type': final String type,
+      'payload': final Map<String, Object?> payload,
+      'attempts': final int attempts,
+      'createdAt': final String createdAt,
+    }) {
       return Mutation(
         id: id,
         entityKey: entityKey,
@@ -61,26 +60,27 @@ final class Mutation {
 
   /// Returns a copy with a different [attempts] count.
   Mutation copyWith({int? attempts}) => Mutation(
-        id: id,
-        entityKey: entityKey,
-        type: type,
-        payload: payload,
-        attempts: attempts ?? this.attempts,
-        createdAt: createdAt,
-      );
+    id: id,
+    entityKey: entityKey,
+    type: type,
+    payload: payload,
+    attempts: attempts ?? this.attempts,
+    createdAt: createdAt,
+  );
 
   /// JSON form understood by [Mutation.fromJson].
   Map<String, Object?> toJson() => {
-        'id': id,
-        'entityKey': entityKey,
-        'type': type,
-        'payload': payload,
-        'attempts': attempts,
-        'createdAt': createdAt.toIso8601String(),
-      };
+    'id': id,
+    'entityKey': entityKey,
+    'type': type,
+    'payload': payload,
+    'attempts': attempts,
+    'createdAt': createdAt.toIso8601String(),
+  };
 
   @override
-  String toString() => 'Mutation($type on $entityKey, id: $id, '
+  String toString() =>
+      'Mutation($type on $entityKey, id: $id, '
       'attempts: $attempts)';
 }
 

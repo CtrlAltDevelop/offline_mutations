@@ -29,9 +29,8 @@ class OfflineQueue {
     required this.handler,
     this.maxAttempts = 5,
     this.onDropped,
-    String Function()? idGenerator,
-  })  : assert(maxAttempts > 0, 'maxAttempts must be positive'),
-        _idGenerator = idGenerator;
+    this._idGenerator,
+  }) : assert(maxAttempts > 0, 'maxAttempts must be positive');
 
   /// Where pending mutations are persisted.
   final MutationStore store;
@@ -162,20 +161,20 @@ class OfflineQueue {
   }
 
   Future<void> _remove(String id) => _commit([
-        for (final m in _items)
-          if (m.id != id) m,
-      ]);
+    for (final m in _items)
+      if (m.id != id) m,
+  ]);
 
   /// Loads once; a failed load is forgotten so the next call tries again.
   Future<void> _ensureLoaded() => _loaded ??= store.load().then(
-        (items) {
-          _items = items;
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          _loaded = null;
-          Error.throwWithStackTrace(error, stackTrace);
-        },
-      );
+    (items) {
+      _items = items;
+    },
+    onError: (Object error, StackTrace stackTrace) {
+      _loaded = null;
+      Error.throwWithStackTrace(error, stackTrace);
+    },
+  );
 
   /// Swaps the in-memory list at once, then persists it. If the save fails
   /// and nothing else changed the list meanwhile, memory goes back to what is

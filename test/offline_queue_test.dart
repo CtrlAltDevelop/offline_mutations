@@ -14,13 +14,12 @@ void main() {
     required MutationHandler handler,
     int maxAttempts = 3,
     MutationStore? customStore,
-  }) =>
-      OfflineQueue(
-        store: customStore ?? store,
-        handler: handler,
-        maxAttempts: maxAttempts,
-        onDropped: (m, _) => dropped.add(m),
-      );
+  }) => OfflineQueue(
+    store: customStore ?? store,
+    handler: handler,
+    maxAttempts: maxAttempts,
+    onDropped: (m, _) => dropped.add(m),
+  );
 
   setUp(() {
     store = InMemoryMutationStore();
@@ -213,8 +212,8 @@ void main() {
     });
 
     test('load returns empty list when the file is missing', () async {
-      final loaded =
-          await JsonFileMutationStore(File('${dir.path}/none.json')).load();
+      final loaded = await JsonFileMutationStore(File('${dir.path}/none.json'))
+          .load();
       expect(loaded, isEmpty);
     });
   });
