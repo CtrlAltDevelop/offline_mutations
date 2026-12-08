@@ -1,3 +1,7 @@
+## 0.1.2
+
+- Licensed under BSD-3-Clause. No change to the public API.
+
 ## 0.1.1
 
 - fix: the example app's web page now has its own title, description and
