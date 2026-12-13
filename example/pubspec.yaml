@@ -4,7 +4,7 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.14.0
+  sdk: ^3.14.3
 
 dependencies:
   flutter:
@@ -20,3 +20,7 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+dependency_overrides:
+  material_color_utilities: ^0.13.1
+  test_api: ^0.7.16
