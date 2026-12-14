@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'auto_flush.dart';
 import 'mutation.dart';
 import 'mutation_store.dart';
 
@@ -284,6 +285,17 @@ class OfflineQueue {
     }
     return _flushing = _flushLoop();
   }
+
+  /// Calls [flush] every [interval] and/or whenever [trigger] emits (for
+  /// example a connectivity stream filtered to "online"). Needs at least one
+  /// of them. Flush errors go to [onError], or to the zone's uncaught-error
+  /// handler. Call `stop()` on the result to end the schedule.
+  AutoFlush startAutoFlush({
+    Duration? interval,
+    Stream<Object?>? trigger,
+    void Function(Object error, StackTrace stackTrace)? onError,
+  }) =>
+      AutoFlush(flush, interval: interval, trigger: trigger, onError: onError);
 
   Future<void> _flushLoop() async {
     final blocked = <String>{};
