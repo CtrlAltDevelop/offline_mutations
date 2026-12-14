@@ -1,9 +1,3 @@
-## 0.3.0
-
-- feat: `AppendLogMutationStore` (`io.dart`): append-only file store that
-  writes only what changed, compacts atomically, ignores a torn last line and
-  upgrades `JsonFileMutationStore` files
-
 ## 0.2.0
 
 - feat: `BackoffPolicy` and `OfflineQueue(backoff:)` for exponential retry
@@ -16,6 +10,14 @@
 - feat: `mergeKey` and `mergePayload` on `enqueue` merge duplicate pending
   mutations of an entity
 - feat: `OfflineQueue.status` stream, `currentStatus()` and `dispose()`
+- feat: `maxConcurrency` limits how many mutations are sent in parallel
+- feat: `ttl` dead-letters mutations that waited too long
+- feat: `conflictResolver` hook and `ConflictException` to resolve conflicts
+  (e.g. HTTP 409) by returning the mutation to send instead
+- feat: `startAutoFlush` scheduler with an interval and a trigger stream
+- feat: `AppendLogMutationStore` (`io.dart`): append-only file store that
+  writes only what changed, compacts atomically, ignores a torn last line and
+  upgrades `JsonFileMutationStore` files
 - perf: queue saves that pile up share one write, and
   `JsonFileMutationStore` batches concurrent saves into one atomic write
 - All additions are optional; existing code and stored files keep working.
