@@ -3,3 +3,4 @@
 library;
 
 export 'src/json_file_store.dart';
+export 'src/append_log_store.dart';
