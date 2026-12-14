@@ -4,9 +4,9 @@ description: >-
   keeps them ordered per entity, runs different entities in parallel, and
   retries with idempotency keys.
 version: 0.1.2
-homepage: https://github.com/CtrlAltDevelop
+homepage: https://ctrlaltdevelop.github.io/offline_mutations/
 repository: https://github.com/CtrlAltDevelop/offline_mutations
-documentation: https://ctrlaltdevelop.github.io/offline_mutations/
+documentation: https://pub.dev/documentation/offline_mutations/latest/
 issue_tracker: https://github.com/CtrlAltDevelop/offline_mutations/issues
 
 topics:
