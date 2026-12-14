@@ -51,7 +51,7 @@ but "create note 2" should not wait for either.
 | | Android | iOS | macOS | Web | Linux | Windows |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: |
 | `OfflineQueue`, `InMemoryMutationStore` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `JsonFileMutationStore` | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| `JsonFileMutationStore`, `AppendLogMutationStore` | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
 
 On the web, implement `MutationStore` on top of `shared_preferences`, IndexedDB
 or similar. See [Storage](#storage).
@@ -184,6 +184,7 @@ only reorders mutations of one entity, never across entities.
 | --- | --- | --- |
 | `InMemoryMutationStore` | `offline_mutations.dart` | tests, in-session retries |
 | `JsonFileMutationStore` | `io.dart` | mobile and desktop |
+| `AppendLogMutationStore` | `io.dart` | large queues: appends only the changes, compacts atomically, reads `JsonFileMutationStore` files |
 
 Implement `MutationStore` (`load` / `save`) to use Drift, Hive,
 `shared_preferences` or anything else:

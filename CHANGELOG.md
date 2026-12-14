@@ -1,3 +1,9 @@
+## Unreleased
+
+- feat: `AppendLogMutationStore` (`io.dart`): append-only file store that
+  writes only what changed, compacts atomically, ignores a torn last line and
+  upgrades `JsonFileMutationStore` files
+
 ## 0.2.0
 
 - feat: `BackoffPolicy` and `OfflineQueue(backoff:)` for exponential retry
