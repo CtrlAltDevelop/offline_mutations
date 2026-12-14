@@ -1,5 +1,8 @@
 # offline_mutations
 
+**▶ [Live demo](https://ctrlaltdevelop.github.io/offline_mutations/)** — switch a fake server offline, queue edits, and watch
+them arrive in order.
+
 [![pub package](https://img.shields.io/pub/v/offline_mutations.svg)](https://pub.dev/packages/offline_mutations)
 [![pub points](https://img.shields.io/pub/points/offline_mutations)](https://pub.dev/packages/offline_mutations/score)
 [![CI](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml/badge.svg)](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml)
@@ -9,9 +12,6 @@
 [![last commit](https://img.shields.io/github/last-commit/CtrlAltDevelop/offline_mutations)](https://github.com/CtrlAltDevelop/offline_mutations/commits)
 
 A persistent outbox for writes made while offline, for Dart and Flutter.
-
-**[Try the live demo](https://ctrlaltdevelop.github.io/offline_mutations/)**:
-switch a fake server offline, queue edits, and watch them arrive in order.
 
 Most offline queues are a bag of retryable tasks. This one understands
 **ordering**: "create note 1" must reach the server before "rename note 1",
