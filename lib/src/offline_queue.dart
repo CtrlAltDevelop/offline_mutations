@@ -45,6 +45,7 @@ class OfflineQueue {
     this._idGenerator,
     this.backoff,
     this.maxConcurrency,
+    this.ttl,
     MutationStore? deadLetterStore,
     DateTime Function()? clock,
   }) : _deadStore = deadLetterStore ?? InMemoryMutationStore(),
@@ -74,6 +75,10 @@ class OfflineQueue {
   /// Most mutations sent at the same time across all entities, or null for
   /// no limit.
   final int? maxConcurrency;
+
+  /// How long a mutation may wait (counted from its `createdAt`). An older
+  /// one is dead-lettered instead of sent. Null means mutations never expire.
+  final Duration? ttl;
   final String Function()? _idGenerator;
   final MutationStore _deadStore;
   final DateTime Function() _clock;
@@ -245,6 +250,7 @@ class OfflineQueue {
       priority: priority,
       dependsOn: dependsOn,
       mergeKey: mergeKey,
+      createdAt: _clock(),
     );
     await _commit([..._items, mutation]);
     return mutation;
@@ -355,6 +361,13 @@ class OfflineQueue {
         continue;
       }
       if (m.dependsOn.any((d) => d != m.id && entityOf.containsKey(d))) {
+        continue;
+      }
+      final lifetime = ttl;
+      if (lifetime != null && !now.isBefore(m.createdAt.add(lifetime))) {
+        jobs.add(
+          _Job(m.entityKey, (_) => _drop(m, PermanentFailure('expired'))),
+        );
         continue;
       }
       final retryAt = m.retryAt;
