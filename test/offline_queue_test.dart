@@ -212,8 +212,9 @@ void main() {
     });
 
     test('load returns empty list when the file is missing', () async {
-      final loaded = await JsonFileMutationStore(File('${dir.path}/none.json'))
-          .load();
+      final loaded = await JsonFileMutationStore(
+        File('${dir.path}/none.json'),
+      ).load();
       expect(loaded, isEmpty);
     });
   });
