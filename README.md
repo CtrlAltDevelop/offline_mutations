@@ -1,17 +1,17 @@
 # offline_mutations
 
+**▶ [Live demo](https://ctrlaltdevelop.github.io/offline_mutations/)** — switch a fake server offline, queue edits, and watch
+them arrive in order.
+
 [![pub package](https://img.shields.io/pub/v/offline_mutations.svg)](https://pub.dev/packages/offline_mutations)
 [![pub points](https://img.shields.io/pub/points/offline_mutations)](https://pub.dev/packages/offline_mutations/score)
 [![CI](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml/badge.svg)](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml)
 [![license: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/CtrlAltDevelop/offline_mutations/blob/main/LICENSE)
 [![live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ctrlaltdevelop.github.io/offline_mutations/)
-[![Dart](https://img.shields.io/badge/Dart-%5E3.14-0175C2?logo=dart&logoColor=white)](https://dart.dev)
+[![Dart](https://img.shields.io/badge/Dart-%5E3.12-0175C2?logo=dart&logoColor=white)](https://dart.dev)
 [![last commit](https://img.shields.io/github/last-commit/CtrlAltDevelop/offline_mutations)](https://github.com/CtrlAltDevelop/offline_mutations/commits)
 
 A persistent outbox for writes made while offline, for Dart and Flutter.
-
-**[Try the live demo](https://ctrlaltdevelop.github.io/offline_mutations/)**:
-switch a fake server offline, queue edits, and watch them arrive in order.
 
 Most offline queues are a bag of retryable tasks. This one understands
 **ordering**: "create note 1" must reach the server before "rename note 1",
@@ -33,6 +33,17 @@ but "create note 2" should not wait for either.
 - **Survives restarts.** Pending mutations are stored and reloaded.
 - **Bounded retries.** `maxAttempts`, or throw `PermanentFailure` for errors
   like HTTP 422 that can never succeed.
+- **Exponential backoff.** `backoff: BackoffPolicy()` delays each retry
+  (1s, 2s, 4s ... capped).
+- **Dead-letter queue.** Dropped mutations are kept with their last error;
+  inspect, retry or discard them.
+- **Priority and dependencies.** `priority` reorders an entity's pending
+  mutations; `dependsOn` waits for other mutations, even on other entities.
+- **Merging.** `mergeKey` folds repeated edits ("rename note 1" ten times)
+  into one pending mutation.
+- **Status stream.** `queue.status` emits pending / dead-letter counts and
+  whether a flush is running.
+- **Batched writes.** Bursts of changes share one atomic file write.
 - **No dependencies**, and no platform code.
 
 ## Platform support
@@ -40,14 +51,14 @@ but "create note 2" should not wait for either.
 | | Android | iOS | macOS | Web | Linux | Windows |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: |
 | `OfflineQueue`, `InMemoryMutationStore` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `JsonFileMutationStore` | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| `JsonFileMutationStore`, `AppendLogMutationStore` | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
 
 On the web, implement `MutationStore` on top of `shared_preferences`, IndexedDB
 or similar. See [Storage](#storage).
 
 ## Requirements
 
-- Dart `^3.14.0`
+- Dart `^3.12.0`
 - Flutter is optional
 
 ## Installation
@@ -122,12 +133,58 @@ What your `handler` does decides each mutation's fate:
 | throws any other `Exception` | stays queued, its entity waits for the next `flush()` |
 | fails `maxAttempts` times | dropped, `onDropped` is called, the entity continues |
 
+Dropped mutations (both cases) also land in `deadLetters`.
+
+## Retries, dead letters, priority, merging, status
+
+```dart
+final queue = OfflineQueue(
+  store: store,
+  handler: handler,
+  backoff: const BackoffPolicy(base: Duration(seconds: 2)), // 2s, 4s, 8s ...
+  deadLetterStore: JsonFileMutationStore(File('${dir.path}/dead.json')),
+);
+
+// A failed mutation is skipped by flush() until its retryAt.
+final next = await queue.nextRetryAt; // schedule your next flush() for then
+
+// Higher priority first within an entity; dependsOn waits for other ids.
+await queue.enqueue(type: 'notes/pin', entityKey: 'note:1', priority: 10);
+final parent = await queue.enqueue(type: 'folders/create', entityKey: 'f:1');
+await queue.enqueue(
+  type: 'notes/create',
+  entityKey: 'note:1',
+  dependsOn: [parent.id],
+);
+
+// Repeated edits collapse into one pending mutation (last payload wins, or
+// combine them with mergePayload). A mutation already being sent is not merged.
+await queue.enqueue(
+  type: 'notes/rename',
+  entityKey: 'note:1',
+  mergeKey: 'rename',
+  payload: {'title': 'Hello'},
+);
+
+// Dropped mutations are kept for inspection.
+for (final m in await queue.deadLetters) {
+  log('${m.type}: ${m.lastError}');
+}
+await queue.retryDeadLetter(id); // back in the queue, attempts reset
+
+queue.status.listen((s) => log('${s.pending} pending, ${s.deadLetters} dead'));
+```
+
+A mutation that depends on a dead-lettered one is dead-lettered too. Priority
+only reorders mutations of one entity, never across entities.
+
 ## Storage
 
 | Store | Import | Use |
 | --- | --- | --- |
 | `InMemoryMutationStore` | `offline_mutations.dart` | tests, in-session retries |
 | `JsonFileMutationStore` | `io.dart` | mobile and desktop |
+| `AppendLogMutationStore` | `io.dart` | large queues: appends only the changes, compacts atomically, reads `JsonFileMutationStore` files |
 
 Implement `MutationStore` (`load` / `save`) to use Drift, Hive,
 `shared_preferences` or anything else:
@@ -158,7 +215,10 @@ class MyStore implements MutationStore {
 
 - The whole queue is rewritten on every change, which is fine for hundreds of
   mutations, not millions.
-- There is no built-in backoff timer or connectivity listener.
+- There is no built-in timer or connectivity listener: `flush()` skips
+  mutations still backing off, so call it again at `nextRetryAt`.
+- The queue still writes the whole list per save; bursts are batched, but the
+  size of each write grows with the queue.
 
 ## Example app
 
