@@ -1,4 +1,4 @@
-## Unreleased
+## 0.3.0
 
 - feat: `AppendLogMutationStore` (`io.dart`): append-only file store that
   writes only what changed, compacts atomically, ignores a torn last line and
