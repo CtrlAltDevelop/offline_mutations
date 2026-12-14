@@ -33,6 +33,17 @@ but "create note 2" should not wait for either.
 - **Survives restarts.** Pending mutations are stored and reloaded.
 - **Bounded retries.** `maxAttempts`, or throw `PermanentFailure` for errors
   like HTTP 422 that can never succeed.
+- **Exponential backoff.** `backoff: BackoffPolicy()` delays each retry
+  (1s, 2s, 4s ... capped).
+- **Dead-letter queue.** Dropped mutations are kept with their last error;
+  inspect, retry or discard them.
+- **Priority and dependencies.** `priority` reorders an entity's pending
+  mutations; `dependsOn` waits for other mutations, even on other entities.
+- **Merging.** `mergeKey` folds repeated edits ("rename note 1" ten times)
+  into one pending mutation.
+- **Status stream.** `queue.status` emits pending / dead-letter counts and
+  whether a flush is running.
+- **Batched writes.** Bursts of changes share one atomic file write.
 - **No dependencies**, and no platform code.
 
 ## Platform support
@@ -122,6 +133,51 @@ What your `handler` does decides each mutation's fate:
 | throws any other `Exception` | stays queued, its entity waits for the next `flush()` |
 | fails `maxAttempts` times | dropped, `onDropped` is called, the entity continues |
 
+Dropped mutations (both cases) also land in `deadLetters`.
+
+## Retries, dead letters, priority, merging, status
+
+```dart
+final queue = OfflineQueue(
+  store: store,
+  handler: handler,
+  backoff: const BackoffPolicy(base: Duration(seconds: 2)), // 2s, 4s, 8s ...
+  deadLetterStore: JsonFileMutationStore(File('${dir.path}/dead.json')),
+);
+
+// A failed mutation is skipped by flush() until its retryAt.
+final next = await queue.nextRetryAt; // schedule your next flush() for then
+
+// Higher priority first within an entity; dependsOn waits for other ids.
+await queue.enqueue(type: 'notes/pin', entityKey: 'note:1', priority: 10);
+final parent = await queue.enqueue(type: 'folders/create', entityKey: 'f:1');
+await queue.enqueue(
+  type: 'notes/create',
+  entityKey: 'note:1',
+  dependsOn: [parent.id],
+);
+
+// Repeated edits collapse into one pending mutation (last payload wins, or
+// combine them with mergePayload). A mutation already being sent is not merged.
+await queue.enqueue(
+  type: 'notes/rename',
+  entityKey: 'note:1',
+  mergeKey: 'rename',
+  payload: {'title': 'Hello'},
+);
+
+// Dropped mutations are kept for inspection.
+for (final m in await queue.deadLetters) {
+  log('${m.type}: ${m.lastError}');
+}
+await queue.retryDeadLetter(id); // back in the queue, attempts reset
+
+queue.status.listen((s) => log('${s.pending} pending, ${s.deadLetters} dead'));
+```
+
+A mutation that depends on a dead-lettered one is dead-lettered too. Priority
+only reorders mutations of one entity, never across entities.
+
 ## Storage
 
 | Store | Import | Use |
@@ -158,7 +214,10 @@ class MyStore implements MutationStore {
 
 - The whole queue is rewritten on every change, which is fine for hundreds of
   mutations, not millions.
-- There is no built-in backoff timer or connectivity listener.
+- There is no built-in timer or connectivity listener: `flush()` skips
+  mutations still backing off, so call it again at `nextRetryAt`.
+- The queue still writes the whole list per save; bursts are batched, but the
+  size of each write grows with the queue.
 
 ## Example app
 

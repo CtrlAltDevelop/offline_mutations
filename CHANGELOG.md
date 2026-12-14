@@ -1,3 +1,19 @@
+## 0.2.0
+
+- feat: `BackoffPolicy` and `OfflineQueue(backoff:)` for exponential retry
+  delays; `Mutation.retryAt` and `OfflineQueue.nextRetryAt`
+- feat: dead-letter queue: dropped mutations are kept with `lastError` in
+  `deadLetters`; `retryDeadLetter`, `discardDeadLetter`, `clearDeadLetters`
+  and an optional `deadLetterStore`
+- feat: `priority` and `dependsOn` on `enqueue`; a dependent of a
+  dead-lettered mutation is dead-lettered too
+- feat: `mergeKey` and `mergePayload` on `enqueue` merge duplicate pending
+  mutations of an entity
+- feat: `OfflineQueue.status` stream, `currentStatus()` and `dispose()`
+- perf: queue saves that pile up share one write, and
+  `JsonFileMutationStore` batches concurrent saves into one atomic write
+- All additions are optional; existing code and stored files keep working.
+
 ## 0.1.2
 
 - Licensed under BSD-3-Clause. No change to the public API.
