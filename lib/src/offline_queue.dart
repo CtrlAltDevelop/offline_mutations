@@ -44,11 +44,16 @@ class OfflineQueue {
     this.onDropped,
     this._idGenerator,
     this.backoff,
+    this.maxConcurrency,
     MutationStore? deadLetterStore,
     DateTime Function()? clock,
   }) : _deadStore = deadLetterStore ?? InMemoryMutationStore(),
        _clock = clock ?? _utcNow,
-       assert(maxAttempts > 0, 'maxAttempts must be positive');
+       assert(maxAttempts > 0, 'maxAttempts must be positive'),
+       assert(
+         maxConcurrency == null || maxConcurrency > 0,
+         'maxConcurrency must be positive',
+       );
 
   /// Where pending mutations are persisted.
   final MutationStore store;
@@ -65,6 +70,10 @@ class OfflineQueue {
   /// Spacing between retries of a failing mutation, or null to retry on every
   /// [flush].
   final BackoffPolicy? backoff;
+
+  /// Most mutations sent at the same time across all entities, or null for
+  /// no limit.
+  final int? maxConcurrency;
   final String Function()? _idGenerator;
   final MutationStore _deadStore;
   final DateTime Function() _clock;
@@ -285,7 +294,9 @@ class OfflineQueue {
     StackTrace? failureTrace;
     while (true) {
       if (failure == null) {
-        for (final job in _readyJobs(roundIds, blocked, running.keys.toSet())) {
+        final room = (maxConcurrency ?? 1 << 30) - running.length;
+        final ready = _readyJobs(roundIds, blocked, running.keys.toSet());
+        for (final job in ready.take(room < 0 ? 0 : room)) {
           running[job.entityKey] = job
               .run(blocked)
               .catchError((Object error, StackTrace trace) {
