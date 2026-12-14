@@ -15,7 +15,13 @@ final class Mutation {
     Map<String, Object?> payload = const {},
     this.attempts = 0,
     DateTime? createdAt,
+    this.priority = 0,
+    List<String> dependsOn = const [],
+    this.mergeKey,
+    this.retryAt,
+    this.lastError,
   }) : payload = Map.unmodifiable(payload),
+       dependsOn = List.unmodifiable(dependsOn),
        createdAt = createdAt ?? DateTime.now().toUtc();
 
   /// Reads a mutation written by [toJson]; throws [FormatException] otherwise.
@@ -35,6 +41,14 @@ final class Mutation {
         payload: payload,
         attempts: attempts,
         createdAt: DateTime.parse(createdAt),
+        priority: json['priority'] as int? ?? 0,
+        dependsOn: [...?(json['dependsOn'] as List<Object?>?)?.cast<String>()],
+        mergeKey: json['mergeKey'] as String?,
+        retryAt: switch (json['retryAt']) {
+          final String text => DateTime.parse(text),
+          _ => null,
+        },
+        lastError: json['lastError'] as String?,
       );
     }
     throw FormatException('Malformed mutation: $json');
@@ -58,17 +72,47 @@ final class Mutation {
   /// When the mutation was created (UTC).
   final DateTime createdAt;
 
-  /// Returns a copy with a different [attempts] count.
-  Mutation copyWith({int? attempts}) => Mutation(
+  /// Higher runs first among the pending mutations of one entity
+  /// (default 0; equal priorities keep enqueue order).
+  final int priority;
+
+  /// Ids of mutations that must be sent (and gone from the queue) first.
+  final List<String> dependsOn;
+
+  /// Pending mutations of one entity with the same key are merged on enqueue.
+  final String? mergeKey;
+
+  /// Earliest time (UTC) this mutation may be sent again after a failure.
+  final DateTime? retryAt;
+
+  /// Text of the error that last made this mutation fail or be dropped.
+  final String? lastError;
+
+  /// Returns a copy with some fields changed. Pass `clearRetryAt: true` to
+  /// remove [retryAt] (a plain `null` means "keep").
+  Mutation copyWith({
+    int? attempts,
+    Map<String, Object?>? payload,
+    int? priority,
+    DateTime? retryAt,
+    bool clearRetryAt = false,
+    String? lastError,
+  }) => Mutation(
     id: id,
     entityKey: entityKey,
     type: type,
-    payload: payload,
+    payload: payload ?? this.payload,
     attempts: attempts ?? this.attempts,
     createdAt: createdAt,
+    priority: priority ?? this.priority,
+    dependsOn: dependsOn,
+    mergeKey: mergeKey,
+    retryAt: clearRetryAt ? null : retryAt ?? this.retryAt,
+    lastError: lastError ?? this.lastError,
   );
 
-  /// JSON form understood by [Mutation.fromJson].
+  /// JSON form understood by [Mutation.fromJson]. Optional fields are only
+  /// written when set, so files stay readable by older versions.
   Map<String, Object?> toJson() => {
     'id': id,
     'entityKey': entityKey,
@@ -76,6 +120,11 @@ final class Mutation {
     'payload': payload,
     'attempts': attempts,
     'createdAt': createdAt.toIso8601String(),
+    if (priority != 0) 'priority': priority,
+    if (dependsOn.isNotEmpty) 'dependsOn': dependsOn,
+    if (mergeKey != null) 'mergeKey': mergeKey,
+    if (retryAt != null) 'retryAt': retryAt!.toIso8601String(),
+    if (lastError != null) 'lastError': lastError,
   };
 
   @override
@@ -95,4 +144,61 @@ final class PermanentFailure implements Exception {
 
   @override
   String toString() => 'PermanentFailure: $message';
+}
+
+/// Delay before retrying a failed mutation: `base * factor^(attempts - 1)`,
+/// never more than [max].
+final class BackoffPolicy {
+  /// Creates a policy; the defaults give 1s, 2s, 4s ... up to 5 minutes.
+  const BackoffPolicy({
+    this.base = const Duration(seconds: 1),
+    this.factor = 2,
+    this.max = const Duration(minutes: 5),
+  });
+
+  /// Delay after the first failure.
+  final Duration base;
+
+  /// Multiplier applied for each further failure.
+  final double factor;
+
+  /// Upper bound for the delay.
+  final Duration max;
+
+  /// How long to wait after the [attempts]-th failure (1 = first).
+  Duration delayFor(int attempts) {
+    var micros = base.inMicroseconds.toDouble();
+    for (var i = 1; i < attempts && micros < max.inMicroseconds; i++) {
+      micros *= factor;
+    }
+    return Duration(microseconds: micros.clamp(0, max.inMicroseconds).round());
+  }
+}
+
+/// Snapshot of the queue, emitted by [OfflineQueue.status].
+final class QueueStatus {
+  /// Creates a snapshot.
+  const QueueStatus({
+    required this.pending,
+    required this.deadLetters,
+    required this.isFlushing,
+    this.nextRetryAt,
+  });
+
+  /// Mutations still waiting to be sent.
+  final int pending;
+
+  /// Mutations given up on and kept for inspection.
+  final int deadLetters;
+
+  /// Whether a flush is running.
+  final bool isFlushing;
+
+  /// Earliest backoff expiry among pending mutations, if any.
+  final DateTime? nextRetryAt;
+
+  @override
+  String toString() =>
+      'QueueStatus(pending: $pending, deadLetters: $deadLetters, '
+      'isFlushing: $isFlushing, nextRetryAt: $nextRetryAt)';
 }
