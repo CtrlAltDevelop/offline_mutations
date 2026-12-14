@@ -146,6 +146,20 @@ final class PermanentFailure implements Exception {
   String toString() => 'PermanentFailure: $message';
 }
 
+/// Throw from a handler when the server rejected the write because its data
+/// changed meanwhile (e.g. HTTP 409). With a `conflictResolver` the queue
+/// asks it what to do; without one this is an ordinary failure.
+final class ConflictException implements Exception {
+  /// Creates a conflict; [serverState] is whatever the server sent back.
+  const ConflictException([this.serverState]);
+
+  /// The server's current version of the data, if it told you.
+  final Object? serverState;
+
+  @override
+  String toString() => 'ConflictException: $serverState';
+}
+
 /// Delay before retrying a failed mutation: `base * factor^(attempts - 1)`,
 /// never more than [max].
 final class BackoffPolicy {

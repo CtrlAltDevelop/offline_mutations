@@ -17,6 +17,12 @@ typedef PayloadMerger =
       Map<String, Object?> incoming,
     );
 
+/// Decides what to do with a mutation the server rejected with a
+/// [ConflictException]: return the mutation to send instead (keep its `id`;
+/// usually `mutation.copyWith(payload: ...)`), or null to give up on it.
+typedef ConflictResolver =
+    FutureOr<Mutation?> Function(Mutation mutation, ConflictException conflict);
+
 /// A persistent, ordered outbox for writes made while offline.
 ///
 /// * Mutations sharing an `entityKey` run strictly in order; a transient
@@ -46,6 +52,7 @@ class OfflineQueue {
     this.backoff,
     this.maxConcurrency,
     this.ttl,
+    this.conflictResolver,
     MutationStore? deadLetterStore,
     DateTime Function()? clock,
   }) : _deadStore = deadLetterStore ?? InMemoryMutationStore(),
@@ -79,6 +86,11 @@ class OfflineQueue {
   /// How long a mutation may wait (counted from its `createdAt`). An older
   /// one is dead-lettered instead of sent. Null means mutations never expire.
   final Duration? ttl;
+
+  /// Called when the handler throws [ConflictException]. Each resolution
+  /// counts as a failed attempt, so [maxAttempts] still ends endless
+  /// conflicts. Without it a conflict is an ordinary retryable failure.
+  final ConflictResolver? conflictResolver;
   final String Function()? _idGenerator;
   final MutationStore _deadStore;
   final DateTime Function() _clock;
@@ -386,13 +398,46 @@ class OfflineQueue {
         await _drop(mutation, error);
         return;
       } on Exception catch (error) {
-        await _handleFailure(mutation, error, blocked);
+        if (error is ConflictException && conflictResolver != null) {
+          await _resolveConflict(mutation, error, blocked);
+        } else {
+          await _handleFailure(mutation, error, blocked);
+        }
         return;
       }
       await _remove(mutation.id);
     } finally {
       _sending.remove(mutation.id);
     }
+  }
+
+  Future<void> _resolveConflict(
+    Mutation mutation,
+    ConflictException conflict,
+    Set<String> blocked,
+  ) async {
+    final Mutation? resolved;
+    try {
+      resolved = await conflictResolver!(mutation, conflict);
+    } on Exception catch (error) {
+      await _handleFailure(mutation, error, blocked);
+      return;
+    }
+    if (resolved == null) {
+      await _drop(mutation, conflict);
+      return;
+    }
+    final attempts = mutation.attempts + 1;
+    final next = resolved.copyWith(
+      attempts: attempts,
+      lastError: '$conflict',
+      clearRetryAt: true,
+    );
+    if (attempts >= maxAttempts) {
+      await _drop(next, conflict);
+      return;
+    }
+    await _commit([for (final m in _items) m.id == next.id ? next : m]);
   }
 
   Future<void> _handleFailure(
