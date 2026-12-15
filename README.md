@@ -1,13 +1,13 @@
 # offline_mutations
 
-**▶ [Live demo](https://ctrlaltdevelop.github.io/offline_mutations/)** — switch a fake server offline, queue edits, and watch
+**▶ [Live demo](https://ctrlaltdev.me/offline_mutations/)** — switch a fake server offline, queue edits, and watch
 them arrive in order.
 
 [![pub package](https://img.shields.io/pub/v/offline_mutations.svg)](https://pub.dev/packages/offline_mutations)
 [![pub points](https://img.shields.io/pub/points/offline_mutations)](https://pub.dev/packages/offline_mutations/score)
 [![CI](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml/badge.svg)](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml)
 [![license: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/CtrlAltDevelop/offline_mutations/blob/main/LICENSE)
-[![live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ctrlaltdevelop.github.io/offline_mutations/)
+[![live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ctrlaltdev.me/offline_mutations/)
 [![Dart](https://img.shields.io/badge/Dart-%5E3.12-0175C2?logo=dart&logoColor=white)](https://dart.dev)
 [![last commit](https://img.shields.io/github/last-commit/CtrlAltDevelop/offline_mutations)](https://github.com/CtrlAltDevelop/offline_mutations/commits)
 
@@ -223,7 +223,7 @@ class MyStore implements MutationStore {
 ## Example app
 
 Run it in your browser at the
-[live demo](https://ctrlaltdevelop.github.io/offline_mutations/), or from
+[live demo](https://ctrlaltdev.me/offline_mutations/), or from
 [`example/`](example). It is a Flutter app with three pages and a fake server
 you can switch offline:
 
