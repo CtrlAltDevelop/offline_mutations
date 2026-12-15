@@ -2,7 +2,7 @@ name: offline_mutations
 description: >-
   Persistent offline outbox for Dart and Flutter: ordered per-entity queue,
   parallel entities, retry with backoff, idempotency keys and a dead-letter queue.
-version: 0.2.0
+version: 0.2.1
 homepage: https://ctrlaltdevelop.github.io/offline_mutations/
 repository: https://github.com/CtrlAltDevelop/offline_mutations
 documentation: https://pub.dev/documentation/offline_mutations/latest/
