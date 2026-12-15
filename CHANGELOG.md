@@ -1,3 +1,8 @@
+## 0.2.1
+
+- fix: shorten the pubspec `description` to the 60-180 characters pub.dev asks for,
+  so the package gets the full file-conventions score
+
 ## 0.2.0
 
 - feat: `BackoffPolicy` and `OfflineQueue(backoff:)` for exponential retry
