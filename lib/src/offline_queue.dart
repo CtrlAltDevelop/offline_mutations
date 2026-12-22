@@ -16,8 +16,8 @@ typedef DroppedCallback = void Function(Mutation mutation, Object error);
 /// Decides what to do with a mutation the server rejected with a
 /// [ConflictException]: return the mutation to send instead (keep its `id`;
 /// usually `mutation.copyWith(payload: ...)`), or null to give up on it.
-typedef ConflictResolver =
-    FutureOr<Mutation?> Function(Mutation mutation, ConflictException conflict);
+typedef ConflictResolver = FutureOr<Mutation?> Function(
+    Mutation mutation, ConflictException conflict);
 
 /// A persistent, ordered outbox for writes made while offline.
 ///
@@ -48,7 +48,7 @@ class OfflineQueue {
     required this.handler,
     this.maxAttempts = 5,
     this.onDropped,
-    this._idGenerator,
+    String Function()? idGenerator,
     this.backoff,
     this.maxConcurrency,
     this.ttl,
@@ -57,17 +57,18 @@ class OfflineQueue {
     this.deadLetterLimit,
     MutationStore? deadLetterStore,
     DateTime Function()? clock,
-  }) : _deadStore = deadLetterStore ?? InMemoryMutationStore(),
-       assert(
-         deadLetterLimit == null || deadLetterLimit > 0,
-         'deadLetterLimit must be positive',
-       ),
-       _clock = clock ?? _utcNow,
-       assert(maxAttempts > 0, 'maxAttempts must be positive'),
-       assert(
-         maxConcurrency == null || maxConcurrency > 0,
-         'maxConcurrency must be positive',
-       );
+  })  : _idGenerator = idGenerator,
+        _deadStore = deadLetterStore ?? InMemoryMutationStore(),
+        assert(
+          deadLetterLimit == null || deadLetterLimit > 0,
+          'deadLetterLimit must be positive',
+        ),
+        _clock = clock ?? _utcNow,
+        assert(maxAttempts > 0, 'maxAttempts must be positive'),
+        assert(
+          maxConcurrency == null || maxConcurrency > 0,
+          'maxConcurrency must be positive',
+        );
 
   /// Where pending mutations are persisted.
   final MutationStore store;
@@ -173,19 +174,22 @@ class OfflineQueue {
     final events = _eventController;
     _statusController = null;
     _eventController = null;
-    await Future.wait([?status?.close(), ?events?.close()]);
+    await Future.wait([
+      if (status != null) status.close(),
+      if (events != null) events.close(),
+    ]);
   }
 
   void _event(QueueEventType type, Mutation mutation, [Object? error]) =>
       _eventController?.add(QueueEvent(type, mutation, error));
 
   QueueStatus _snapshot() => QueueStatus(
-    pending: _items.length,
-    deadLetters: _dead.length,
-    isFlushing: _isFlushing,
-    isPaused: _paused,
-    nextRetryAt: _earliestRetry(),
-  );
+        pending: _items.length,
+        deadLetters: _dead.length,
+        isFlushing: _isFlushing,
+        isPaused: _paused,
+        nextRetryAt: _earliestRetry(),
+      );
 
   DateTime? _earliestRetry() {
     DateTime? earliest;
@@ -289,8 +293,7 @@ class OfflineQueue {
   static PermanentFailure _deadDependency(String id) =>
       PermanentFailure('dependency $id was dead-lettered');
 
-  static Change _without(Set<String> ids) =>
-      (items) => [
+  static Change _without(Set<String> ids) => (items) => [
         for (final m in items)
           if (!ids.contains(m.id)) m,
       ];
@@ -401,12 +404,10 @@ class OfflineQueue {
       if (target >= 0) {
         final old = items[target];
         mutation = old.copyWith(
-          payload:
-              draft.mergePayload?.call(old.payload, draft.payload) ??
+          payload: draft.mergePayload?.call(old.payload, draft.payload) ??
               draft.payload,
-          priority: draft.priority > old.priority
-              ? draft.priority
-              : old.priority,
+          priority:
+              draft.priority > old.priority ? draft.priority : old.priority,
           attempts: 0,
           clearRetryAt: true,
         );
@@ -520,18 +521,15 @@ class OfflineQueue {
         for (final job in _readyJobs(roundIds, blocked, running).take(room)) {
           running.add(job.entityKey);
           unawaited(
-            job
-                .run(blocked)
-                .catchError((Object error, StackTrace trace) {
-                  failure ??= error;
-                  failureTrace ??= trace;
-                })
-                .whenComplete(() {
-                  running.remove(job.entityKey);
-                  final signal = finished;
-                  finished = null;
-                  signal?.complete();
-                }),
+            job.run(blocked).catchError((Object error, StackTrace trace) {
+              failure ??= error;
+              failureTrace ??= trace;
+            }).whenComplete(() {
+              running.remove(job.entityKey);
+              final signal = finished;
+              finished = null;
+              signal?.complete();
+            }),
           );
         }
       }
@@ -656,9 +654,8 @@ class OfflineQueue {
     Set<String> blocked,
   ) async {
     final attempts = mutation.attempts + 1;
-    final delay = error is RetryLater
-        ? error.delay
-        : backoff?.delayFor(attempts);
+    final delay =
+        error is RetryLater ? error.delay : backoff?.delayFor(attempts);
     final failed = mutation.copyWith(
       attempts: attempts,
       lastError: '$error',
@@ -716,8 +713,8 @@ class OfflineQueue {
   Future<void> _remove(String id) => _queued.commit(_without({id}));
 
   Future<void> _replace(Mutation next) => _queued.commit(
-    (items) => [for (final m in items) m.id == next.id ? next : m],
-  );
+        (items) => [for (final m in items) m.id == next.id ? next : m],
+      );
 
   /// Loads once; a failed load is forgotten so the next call tries again.
   Future<void> _ensureLoaded() =>

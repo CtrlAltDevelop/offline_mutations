@@ -1,3 +1,7 @@
+## Unreleased
+
+- Lowered the minimum Dart SDK from 3.12 to 3.4.
+
 ## 0.3.0
 
 - feat: `cancel` pending mutations by id or entity

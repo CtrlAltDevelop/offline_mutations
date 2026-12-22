@@ -15,7 +15,7 @@ them arrive in order.
 [![CI](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml?query=branch%3Amain)
 [![license: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/CtrlAltDevelop/offline_mutations/blob/main/LICENSE)
 [![live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ctrlaltdev.me/offline_mutations/)
-[![Dart](https://img.shields.io/badge/Dart-%5E3.12-0175C2?logo=dart&logoColor=white)](https://dart.dev)
+[![Dart](https://img.shields.io/badge/Dart-%5E3.4-0175C2?logo=dart&logoColor=white)](https://dart.dev)
 [![last commit](https://img.shields.io/github/last-commit/CtrlAltDevelop/offline_mutations/main)](https://github.com/CtrlAltDevelop/offline_mutations/commits/main)
 
 A persistent outbox for writes made while offline, for Dart and Flutter.
@@ -67,7 +67,7 @@ or similar. See [Storage](#storage).
 
 ## Requirements
 
-- Dart `^3.12.0`
+- Dart `^3.4.0`
 - Flutter is optional
 
 ## Installation
