@@ -6,7 +6,7 @@
   </a>
 </p>
 
-Switch a fake server offline, queue edits, and watch
+In it you can switch a fake server offline, queue edits, and watch
 them arrive in order.
 
 [![pub package](https://img.shields.io/pub/v/offline_mutations.svg)](https://pub.dev/packages/offline_mutations)
