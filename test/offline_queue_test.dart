@@ -174,10 +174,12 @@ void main() {
     expect(calls, 1);
   });
 
-  test('mutations enqueued during a flush are kept', () async {
+  test('mutations enqueued during a flush are sent by it', () async {
+    final handled = <String>[];
     late OfflineQueue queue;
     queue = build(
       handler: (m) async {
+        handled.add(m.type);
         if (m.type == 'first') {
           await queue.enqueue(type: 'late', entityKey: 'z');
         }
@@ -187,7 +189,8 @@ void main() {
 
     await queue.flush();
 
-    expect((await queue.pending).single.type, 'late');
+    expect(handled, ['first', 'late']);
+    expect(await queue.pending, isEmpty);
   });
 
   group('JsonFileMutationStore', () {
