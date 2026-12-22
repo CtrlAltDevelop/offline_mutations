@@ -1,3 +1,5 @@
+import 'dart:math';
+
 /// A single queued write, e.g. "rename note 42".
 ///
 /// [id] doubles as an idempotency key: send it to your server (for example as
@@ -146,6 +148,19 @@ final class PermanentFailure implements Exception {
   String toString() => 'PermanentFailure: $message';
 }
 
+/// Throw from a handler to say when to try again, e.g. from a `Retry-After`
+/// header. It counts as a failed attempt, and [delay] replaces the backoff.
+final class RetryLater implements Exception {
+  /// Retry no sooner than [delay] from now.
+  const RetryLater(this.delay);
+
+  /// How long to wait.
+  final Duration delay;
+
+  @override
+  String toString() => 'RetryLater: $delay';
+}
+
 /// Throw from a handler when the server rejected the write because its data
 /// changed meanwhile (e.g. HTTP 409). With a `conflictResolver` the queue
 /// asks it what to do; without one this is an ordinary failure.
@@ -161,14 +176,16 @@ final class ConflictException implements Exception {
 }
 
 /// Delay before retrying a failed mutation: `base * factor^(attempts - 1)`,
-/// never more than [max].
+/// never more than [max], shortened by up to [jitter].
 final class BackoffPolicy {
   /// Creates a policy; the defaults give 1s, 2s, 4s ... up to 5 minutes.
   const BackoffPolicy({
     this.base = const Duration(seconds: 1),
     this.factor = 2,
     this.max = const Duration(minutes: 5),
-  });
+    this.jitter = 0,
+    this.random,
+  }) : assert(jitter >= 0 && jitter <= 1, 'jitter must be between 0 and 1');
 
   /// Delay after the first failure.
   final Duration base;
@@ -179,13 +196,24 @@ final class BackoffPolicy {
   /// Upper bound for the delay.
   final Duration max;
 
+  /// Fraction (0 to 1) of the delay that is randomly taken off, so many
+  /// clients do not retry at the same moment. 0 (default) is exact.
+  final double jitter;
+
+  /// Source of the jitter; pass a seeded one in tests.
+  final Random? random;
+
+  static final _random = Random();
+
   /// How long to wait after the [attempts]-th failure (1 = first).
   Duration delayFor(int attempts) {
     var micros = base.inMicroseconds.toDouble();
     for (var i = 1; i < attempts && micros < max.inMicroseconds; i++) {
       micros *= factor;
     }
-    return Duration(microseconds: micros.clamp(0, max.inMicroseconds).round());
+    var delay = micros.clamp(0, max.inMicroseconds);
+    if (jitter > 0) delay *= 1 - jitter * (random ?? _random).nextDouble();
+    return Duration(microseconds: delay.round());
   }
 }
 
@@ -196,6 +224,7 @@ final class QueueStatus {
     required this.pending,
     required this.deadLetters,
     required this.isFlushing,
+    this.isPaused = false,
     this.nextRetryAt,
   });
 
@@ -208,11 +237,14 @@ final class QueueStatus {
   /// Whether a flush is running.
   final bool isFlushing;
 
+  /// Whether sending is paused.
+  final bool isPaused;
+
   /// Earliest backoff expiry among pending mutations, if any.
   final DateTime? nextRetryAt;
 
   @override
   String toString() =>
       'QueueStatus(pending: $pending, deadLetters: $deadLetters, '
-      'isFlushing: $isFlushing, nextRetryAt: $nextRetryAt)';
+      'isFlushing: $isFlushing, isPaused: $isPaused, nextRetryAt: $nextRetryAt)';
 }

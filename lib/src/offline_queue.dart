@@ -4,6 +4,7 @@ import 'auto_flush.dart';
 import 'journal.dart';
 import 'mutation.dart';
 import 'mutation_store.dart';
+import 'queue_types.dart';
 
 /// Sends one mutation to your backend. Throw to signal failure:
 /// [PermanentFailure] drops the mutation, any other [Exception] retries it.
@@ -11,13 +12,6 @@ typedef MutationHandler = Future<void> Function(Mutation mutation);
 
 /// Called when a mutation is given up on, with the error that caused it.
 typedef DroppedCallback = void Function(Mutation mutation, Object error);
-
-/// Combines the old and the new payload when a mutation is merged.
-typedef PayloadMerger =
-    Map<String, Object?> Function(
-      Map<String, Object?> existing,
-      Map<String, Object?> incoming,
-    );
 
 /// Decides what to do with a mutation the server rejected with a
 /// [ConflictException]: return the mutation to send instead (keep its `id`;
@@ -31,7 +25,8 @@ typedef ConflictResolver =
 ///   failure pauses that entity's chain until the next [flush].
 /// * Different entities flush in parallel.
 /// * With a [backoff] policy a failed mutation is not retried before its
-///   `retryAt`; without one every [flush] retries.
+///   `retryAt`; without one every [flush] retries, unless the handler threw
+///   [RetryLater].
 /// * Retry timing is up to you: call [flush] when connectivity returns, on
 ///   app start, or from a timer (see [nextRetryAt]).
 // ponytail: no built-in timer or connectivity listener. Add a
@@ -45,6 +40,9 @@ class OfflineQueue {
   /// Dropped mutations are kept in [deadLetters], persisted in
   /// [deadLetterStore] (in memory by default). [backoff] spaces out retries.
   /// [clock] replaces `DateTime.now()`, mainly for tests.
+  ///
+  /// [handlerTimeout] turns a send that takes longer into a retryable failure.
+  /// [deadLetterLimit] keeps only the newest dead letters.
   OfflineQueue({
     required this.store,
     required this.handler,
@@ -55,9 +53,15 @@ class OfflineQueue {
     this.maxConcurrency,
     this.ttl,
     this.conflictResolver,
+    this.handlerTimeout,
+    this.deadLetterLimit,
     MutationStore? deadLetterStore,
     DateTime Function()? clock,
   }) : _deadStore = deadLetterStore ?? InMemoryMutationStore(),
+       assert(
+         deadLetterLimit == null || deadLetterLimit > 0,
+         'deadLetterLimit must be positive',
+       ),
        _clock = clock ?? _utcNow,
        assert(maxAttempts > 0, 'maxAttempts must be positive'),
        assert(
@@ -93,6 +97,15 @@ class OfflineQueue {
   /// counts as a failed attempt, so [maxAttempts] still ends endless
   /// conflicts. Without it a conflict is an ordinary retryable failure.
   final ConflictResolver? conflictResolver;
+
+  /// Longest a send may take before it counts as a failed attempt, or null for
+  /// no limit. The handler cannot be stopped: it keeps running, and the
+  /// mutation is sent again later with the same id.
+  final Duration? handlerTimeout;
+
+  /// Most dead letters kept, or null for no limit. The oldest are discarded
+  /// first, as by [discardDeadLetter].
+  final int? deadLetterLimit;
   final String Function()? _idGenerator;
   final MutationStore _deadStore;
   final DateTime Function() _clock;
@@ -104,13 +117,18 @@ class OfflineQueue {
   List<Mutation> get _items => _queued.items;
   List<Mutation> get _dead => _letters.items;
   Future<void>? _loaded;
-  Future<void>? _flushing;
+  Future<FlushResult>? _flushing;
   bool _isFlushing = false;
+  bool _paused = false;
   bool _rerun = false;
   int _idCounter = 0;
+  int _sent = 0;
+  int _failed = 0;
+  int _droppedCount = 0;
   final _sending = <String>{};
   final _dropping = <String>{};
   StreamController<QueueStatus>? _statusController;
+  StreamController<QueueEvent>? _eventController;
 
   /// Live view of the queue: emits after every change and when a flush
   /// starts or ends. A broadcast stream; listen before the changes you want
@@ -124,17 +142,48 @@ class OfflineQueue {
     return _snapshot();
   }
 
-  /// Stops the [status] stream. The queue itself stays usable.
-  Future<void> dispose() async {
-    final controller = _statusController;
-    _statusController = null;
-    await controller?.close();
+  /// What happens to individual mutations. A broadcast stream; listen before
+  /// the changes you want to see.
+  Stream<QueueEvent> get events =>
+      (_eventController ??= StreamController<QueueEvent>.broadcast()).stream;
+
+  /// Whether [pause] is in effect.
+  bool get isPaused => _paused;
+
+  /// Stops new sends until [resume]. Sends already running finish normally,
+  /// and mutations can still be enqueued. Not remembered across restarts.
+  void pause() {
+    if (_paused) return;
+    _paused = true;
+    _emit();
   }
+
+  /// Allows sends again. Call [flush] to send what is waiting; a flush that is
+  /// still running picks it up by itself.
+  void resume() {
+    if (!_paused) return;
+    _paused = false;
+    if (_isFlushing) _rerun = true;
+    _emit();
+  }
+
+  /// Stops the [status] and [events] streams. The queue itself stays usable.
+  Future<void> dispose() async {
+    final status = _statusController;
+    final events = _eventController;
+    _statusController = null;
+    _eventController = null;
+    await Future.wait([?status?.close(), ?events?.close()]);
+  }
+
+  void _event(QueueEventType type, Mutation mutation, [Object? error]) =>
+      _eventController?.add(QueueEvent(type, mutation, error));
 
   QueueStatus _snapshot() => QueueStatus(
     pending: _items.length,
     deadLetters: _dead.length,
     isFlushing: _isFlushing,
+    isPaused: _paused,
     nextRetryAt: _earliestRetry(),
   );
 
@@ -172,14 +221,34 @@ class OfflineQueue {
   /// Returns false if no dead letter has [id].
   Future<bool> retryDeadLetter(String id) async {
     await _ensureLoaded();
-    final index = _dead.indexWhere((m) => m.id == id);
-    if (index < 0) return false;
-    final revived = _dead[index].copyWith(attempts: 0, clearRetryAt: true);
-    if (!_items.any((m) => m.id == id)) {
-      await _queued.commit((items) => [...items, revived]);
+    return await _revive((m) => m.id == id) > 0;
+  }
+
+  /// Moves every dead letter, or those matching [where], back to the queue
+  /// with a fresh attempt count. Returns how many were moved. One that depends
+  /// on a dead letter left behind is dropped again by the next [flush].
+  Future<int> retryAllDeadLetters({bool Function(Mutation)? where}) async {
+    await _ensureLoaded();
+    return _revive(where ?? (_) => true);
+  }
+
+  Future<int> _revive(bool Function(Mutation) matches) async {
+    final revived = [
+      for (final m in _dead.where(matches))
+        m.copyWith(attempts: 0, clearRetryAt: true),
+    ];
+    if (revived.isEmpty) return 0;
+    final ids = {for (final m in revived) m.id};
+    await _queued.commit((items) {
+      final present = {for (final m in items) m.id};
+      return [...items, ...revived.where((m) => !present.contains(m.id))];
+    });
+    await _letters.commit(_without(ids));
+    if (_isFlushing) _rerun = true;
+    for (final m in revived) {
+      _event(QueueEventType.revived, m);
     }
-    await _letters.commit(_without({id}));
-    return true;
+    return revived.length;
   }
 
   /// Forgets the dead letter [id]. Returns false if there is none. Pending
@@ -226,6 +295,42 @@ class OfflineQueue {
           if (!ids.contains(m.id)) m,
       ];
 
+  /// Removes pending mutations: the one with [id], or all of [entityKey]
+  /// (pass exactly one). Pending mutations that depend on a cancelled one are
+  /// cancelled too. One being sent right now cannot be cancelled. Cancelled
+  /// mutations are not dead-lettered. Returns what was removed.
+  Future<List<Mutation>> cancel({String? id, String? entityKey}) async {
+    if ((id == null) == (entityKey == null)) {
+      throw ArgumentError('Pass either id or entityKey.');
+    }
+    await _ensureLoaded();
+    bool free(Mutation m) =>
+        !_sending.contains(m.id) && !_dropping.contains(m.id);
+    final ids = {
+      for (final m in _items)
+        if ((m.id == id || m.entityKey == entityKey) && free(m)) m.id,
+    };
+    var grew = ids.isNotEmpty;
+    while (grew) {
+      grew = false;
+      for (final m in _items) {
+        if (free(m) && m.dependsOn.any(ids.contains) && ids.add(m.id)) {
+          grew = true;
+        }
+      }
+    }
+    if (ids.isEmpty) return const [];
+    final removed = [
+      for (final m in _items)
+        if (ids.contains(m.id)) m,
+    ];
+    await _queued.commit(_without(ids));
+    for (final m in removed) {
+      _event(QueueEventType.cancelled, m);
+    }
+    return removed;
+  }
+
   /// Snapshot of everything still waiting to be sent.
   Future<List<Mutation>> get pending async {
     await _ensureLoaded();
@@ -253,45 +358,91 @@ class OfflineQueue {
     String? mergeKey,
     PayloadMerger? mergePayload,
   }) async {
+    final added = await enqueueAll([
+      MutationDraft(
+        type: type,
+        entityKey: entityKey,
+        payload: payload,
+        id: id,
+        priority: priority,
+        dependsOn: dependsOn,
+        mergeKey: mergeKey,
+        mergePayload: mergePayload,
+      ),
+    ]);
+    return added.single;
+  }
+
+  /// Adds several mutations with one save: either all are stored or, if the
+  /// save fails, none. Each draft behaves like an [enqueue] call, in order.
+  /// Returns the resulting mutations in the order of [drafts].
+  Future<List<Mutation>> enqueueAll(Iterable<MutationDraft> drafts) async {
     await _ensureLoaded();
-    final mutationId = id ?? (_idGenerator?.call() ?? _newId());
-    for (final existing in _items) {
-      if (existing.id == mutationId) return existing;
-    }
-    if (mergeKey != null) {
-      final index = _items.indexWhere(
-        (m) =>
-            m.entityKey == entityKey &&
-            m.mergeKey == mergeKey &&
-            !_sending.contains(m.id),
-      );
-      if (index >= 0) {
-        final old = _items[index];
-        final merged = old.copyWith(
-          payload: mergePayload?.call(old.payload, payload) ?? payload,
-          priority: priority > old.priority ? priority : old.priority,
+    var items = _items;
+    final results = <Mutation>[];
+    final changed = <String, Mutation>{};
+    final events = <QueueEvent>[];
+    for (final draft in drafts) {
+      final id = draft.id ?? (_idGenerator?.call() ?? _newId());
+      final existing = items.indexWhere((m) => m.id == id);
+      if (existing >= 0) {
+        results.add(items[existing]);
+        continue;
+      }
+      final target = draft.mergeKey == null
+          ? -1
+          : items.indexWhere(
+              (m) =>
+                  m.entityKey == draft.entityKey &&
+                  m.mergeKey == draft.mergeKey &&
+                  !_sending.contains(m.id),
+            );
+      final Mutation mutation;
+      if (target >= 0) {
+        final old = items[target];
+        mutation = old.copyWith(
+          payload:
+              draft.mergePayload?.call(old.payload, draft.payload) ??
+              draft.payload,
+          priority: draft.priority > old.priority
+              ? draft.priority
+              : old.priority,
           attempts: 0,
           clearRetryAt: true,
         );
-        if (_isFlushing) _rerun = true;
-        await _replace(merged);
-        return merged;
+        items = [...items]..[target] = mutation;
+        events.add(QueueEvent(QueueEventType.merged, mutation));
+      } else {
+        mutation = Mutation(
+          id: id,
+          entityKey: draft.entityKey,
+          type: draft.type,
+          payload: draft.payload,
+          priority: draft.priority,
+          dependsOn: draft.dependsOn,
+          mergeKey: draft.mergeKey,
+          createdAt: _clock(),
+        );
+        items = [...items, mutation];
+        events.add(QueueEvent(QueueEventType.enqueued, mutation));
       }
+      changed[mutation.id] = mutation;
+      results.add(mutation);
     }
-    final mutation = Mutation(
-      id: mutationId,
-      entityKey: entityKey,
-      type: type,
-      payload: payload,
-      priority: priority,
-      dependsOn: dependsOn,
-      mergeKey: mergeKey,
-      createdAt: _clock(),
-    );
-    // Tells a running flush to pick this up once it is saved.
+    if (changed.isEmpty) return results;
+    // Tells a running flush to pick these up once they are saved.
     if (_isFlushing) _rerun = true;
-    await _queued.commit((items) => [...items, mutation]);
-    return mutation;
+    await _queued.commit((current) {
+      final added = Map.of(changed);
+      return [
+        for (final m in current) added.remove(m.id) ?? m,
+        ...added.values,
+      ];
+    });
+    for (final event in events) {
+      _eventController?.add(event);
+    }
+    return results;
   }
 
   /// Tries to send everything pending, including mutations enqueued while a
@@ -302,7 +453,11 @@ class OfflineQueue {
   /// Throws if the [store] fails to load or save. A mutation whose removal
   /// could not be saved stays queued and will be sent again, so servers must
   /// honour [Mutation.id] as an idempotency key.
-  Future<void> flush() {
+  Future<void> flush() => flushWithResult().then<void>((_) {});
+
+  /// Like [flush], and returns what the run did. Overlapping calls share the
+  /// run, so they get the same summary.
+  Future<FlushResult> flushWithResult() {
     final running = _flushing;
     if (running != null) {
       _rerun = true;
@@ -322,8 +477,9 @@ class OfflineQueue {
   }) =>
       AutoFlush(flush, interval: interval, trigger: trigger, onError: onError);
 
-  Future<void> _flushLoop() async {
+  Future<FlushResult> _flushLoop() async {
     final blocked = <String>{};
+    _sent = _failed = _droppedCount = 0;
     _isFlushing = true;
     _emit();
     try {
@@ -331,6 +487,12 @@ class OfflineQueue {
         _rerun = false;
         await _runFlush(blocked);
       } while (_rerun);
+      return FlushResult(
+        sent: _sent,
+        failed: _failed,
+        dropped: _droppedCount,
+        pending: _items.length,
+      );
     } finally {
       _flushing = null;
       _isFlushing = false;
@@ -354,7 +516,7 @@ class OfflineQueue {
     StackTrace? failureTrace;
     while (true) {
       final room = (maxConcurrency ?? 1 << 30) - running.length;
-      if (failure == null && room > 0) {
+      if (failure == null && !_paused && room > 0) {
         for (final job in _readyJobs(roundIds, blocked, running).take(room)) {
           running.add(job.entityKey);
           unawaited(
@@ -435,7 +597,9 @@ class OfflineQueue {
     _sending.add(mutation.id);
     try {
       try {
-        await handler(mutation);
+        final sending = handler(mutation);
+        final limit = handlerTimeout;
+        await (limit == null ? sending : sending.timeout(limit));
       } on PermanentFailure catch (error) {
         await _drop(mutation, error);
         return;
@@ -447,6 +611,8 @@ class OfflineQueue {
         }
         return;
       }
+      _sent++;
+      _event(QueueEventType.sent, mutation);
       await _remove(mutation.id);
     } finally {
       _sending.remove(mutation.id);
@@ -479,6 +645,8 @@ class OfflineQueue {
       await _drop(next, conflict);
       return;
     }
+    _failed++;
+    _event(QueueEventType.failed, next, conflict);
     await _replace(next);
   }
 
@@ -487,19 +655,23 @@ class OfflineQueue {
     Exception error,
     Set<String> blocked,
   ) async {
-    final policy = backoff;
     final attempts = mutation.attempts + 1;
+    final delay = error is RetryLater
+        ? error.delay
+        : backoff?.delayFor(attempts);
     final failed = mutation.copyWith(
       attempts: attempts,
       lastError: '$error',
-      retryAt: policy == null ? null : _clock().add(policy.delayFor(attempts)),
-      clearRetryAt: policy == null,
+      retryAt: delay == null ? null : _clock().add(delay),
+      clearRetryAt: delay == null,
     );
     if (attempts >= maxAttempts) {
       await _drop(failed, error);
       return;
     }
     blocked.add(mutation.entityKey); // keep order: later ones wait
+    _failed++;
+    _event(QueueEventType.failed, failed, error);
     await _replace(failed);
   }
 
@@ -518,7 +690,13 @@ class OfflineQueue {
       try {
         await _remove(mutation.id);
       } finally {
+        _droppedCount++;
+        _event(QueueEventType.dropped, dead, error);
         _notifyDropped(mutation, error);
+      }
+      final limit = deadLetterLimit;
+      while (limit != null && _dead.length > limit) {
+        await _discard({_dead.first.id});
       }
     } finally {
       _dropping.remove(mutation.id);
