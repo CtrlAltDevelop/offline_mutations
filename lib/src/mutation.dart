@@ -22,20 +22,21 @@ final class Mutation {
     this.mergeKey,
     this.retryAt,
     this.lastError,
-  }) : payload = Map.unmodifiable(payload),
-       dependsOn = List.unmodifiable(dependsOn),
-       createdAt = createdAt ?? DateTime.now().toUtc();
+  })  : payload = Map.unmodifiable(payload),
+        dependsOn = List.unmodifiable(dependsOn),
+        createdAt = createdAt ?? DateTime.now().toUtc();
 
   /// Reads a mutation written by [toJson]; throws [FormatException] otherwise.
   factory Mutation.fromJson(Map<String, Object?> json) {
-    if (json case {
-      'id': final String id,
-      'entityKey': final String entityKey,
-      'type': final String type,
-      'payload': final Map<String, Object?> payload,
-      'attempts': final int attempts,
-      'createdAt': final String createdAt,
-    }) {
+    if (json
+        case {
+          'id': final String id,
+          'entityKey': final String entityKey,
+          'type': final String type,
+          'payload': final Map<String, Object?> payload,
+          'attempts': final int attempts,
+          'createdAt': final String createdAt,
+        }) {
       return Mutation(
         id: id,
         entityKey: entityKey,
@@ -99,39 +100,39 @@ final class Mutation {
     DateTime? retryAt,
     bool clearRetryAt = false,
     String? lastError,
-  }) => Mutation(
-    id: id,
-    entityKey: entityKey,
-    type: type,
-    payload: payload ?? this.payload,
-    attempts: attempts ?? this.attempts,
-    createdAt: createdAt,
-    priority: priority ?? this.priority,
-    dependsOn: dependsOn,
-    mergeKey: mergeKey,
-    retryAt: clearRetryAt ? null : retryAt ?? this.retryAt,
-    lastError: lastError ?? this.lastError,
-  );
+  }) =>
+      Mutation(
+        id: id,
+        entityKey: entityKey,
+        type: type,
+        payload: payload ?? this.payload,
+        attempts: attempts ?? this.attempts,
+        createdAt: createdAt,
+        priority: priority ?? this.priority,
+        dependsOn: dependsOn,
+        mergeKey: mergeKey,
+        retryAt: clearRetryAt ? null : retryAt ?? this.retryAt,
+        lastError: lastError ?? this.lastError,
+      );
 
   /// JSON form understood by [Mutation.fromJson]. Optional fields are only
   /// written when set, so files stay readable by older versions.
   Map<String, Object?> toJson() => {
-    'id': id,
-    'entityKey': entityKey,
-    'type': type,
-    'payload': payload,
-    'attempts': attempts,
-    'createdAt': createdAt.toIso8601String(),
-    if (priority != 0) 'priority': priority,
-    if (dependsOn.isNotEmpty) 'dependsOn': dependsOn,
-    if (mergeKey != null) 'mergeKey': mergeKey,
-    if (retryAt != null) 'retryAt': retryAt!.toIso8601String(),
-    if (lastError != null) 'lastError': lastError,
-  };
+        'id': id,
+        'entityKey': entityKey,
+        'type': type,
+        'payload': payload,
+        'attempts': attempts,
+        'createdAt': createdAt.toIso8601String(),
+        if (priority != 0) 'priority': priority,
+        if (dependsOn.isNotEmpty) 'dependsOn': dependsOn,
+        if (mergeKey != null) 'mergeKey': mergeKey,
+        if (retryAt != null) 'retryAt': retryAt!.toIso8601String(),
+        if (lastError != null) 'lastError': lastError,
+      };
 
   @override
-  String toString() =>
-      'Mutation($type on $entityKey, id: $id, '
+  String toString() => 'Mutation($type on $entityKey, id: $id, '
       'attempts: $attempts)';
 }
 

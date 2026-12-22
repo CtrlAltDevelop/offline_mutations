@@ -1,11 +1,10 @@
 import 'mutation.dart';
 
 /// Combines the old and the new payload when a mutation is merged.
-typedef PayloadMerger =
-    Map<String, Object?> Function(
-      Map<String, Object?> existing,
-      Map<String, Object?> incoming,
-    );
+typedef PayloadMerger = Map<String, Object?> Function(
+  Map<String, Object?> existing,
+  Map<String, Object?> incoming,
+);
 
 /// One mutation to add with `OfflineQueue.enqueueAll`. The fields mean the
 /// same as the parameters of `OfflineQueue.enqueue`.

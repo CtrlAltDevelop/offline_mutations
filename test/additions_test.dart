@@ -38,30 +38,32 @@ void main() {
     Duration? handlerTimeout,
     int? deadLetterLimit,
     int maxAttempts = 5,
-  }) => OfflineQueue(
-    store: store,
-    handler: handler ?? (m) async => sent.add(m.id),
-    handlerTimeout: handlerTimeout,
-    deadLetterLimit: deadLetterLimit,
-    maxAttempts: maxAttempts,
-    clock: () => start,
-  );
+  }) =>
+      OfflineQueue(
+        store: store,
+        handler: handler ?? (m) async => sent.add(m.id),
+        handlerTimeout: handlerTimeout,
+        deadLetterLimit: deadLetterLimit,
+        maxAttempts: maxAttempts,
+        clock: () => start,
+      );
 
   Future<Mutation> add(
     OfflineQueue queue,
     String id, {
     String? entity,
     List<String> dependsOn = const [],
-  }) => queue.enqueue(
-    type: 't',
-    entityKey: entity ?? id,
-    id: id,
-    dependsOn: dependsOn,
-  );
+  }) =>
+      queue.enqueue(
+        type: 't',
+        entityKey: entity ?? id,
+        id: id,
+        dependsOn: dependsOn,
+      );
 
   Future<List<String>> ids(Future<List<Mutation>> list) async => [
-    for (final m in await list) m.id,
-  ];
+        for (final m in await list) m.id,
+      ];
 
   group('cancel', () {
     test('removes by id together with what depends on it', () async {

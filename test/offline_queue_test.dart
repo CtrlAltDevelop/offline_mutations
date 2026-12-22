@@ -14,12 +14,13 @@ void main() {
     required MutationHandler handler,
     int maxAttempts = 3,
     MutationStore? customStore,
-  }) => OfflineQueue(
-    store: customStore ?? store,
-    handler: handler,
-    maxAttempts: maxAttempts,
-    onDropped: (m, _) => dropped.add(m),
-  );
+  }) =>
+      OfflineQueue(
+        store: customStore ?? store,
+        handler: handler,
+        maxAttempts: maxAttempts,
+        onDropped: (m, _) => dropped.add(m),
+      );
 
   setUp(() {
     store = InMemoryMutationStore();
