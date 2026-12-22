@@ -1,3 +1,32 @@
+## 0.3.0
+
+- feat: `cancel` pending mutations by id or entity
+- feat: `pause`, `resume`, `isPaused` and `QueueStatus.isPaused`
+- feat: `events` stream of `QueueEvent`s
+- feat: `flushWithResult()` returns a `FlushResult`; `flush()` is unchanged
+- feat: `enqueueAll` with `MutationDraft` adds several mutations with one save
+- feat: `handlerTimeout` turns a stuck send into a retryable failure
+- feat: `BackoffPolicy(jitter:)`
+- feat: `RetryLater(delay)` sets the retry time, e.g. from `Retry-After`
+- feat: `retryAllDeadLetters`, with an optional filter
+- feat: `deadLetterLimit` keeps only the newest dead letters
+- perf: flushing many entities no longer adds a listener to every running send
+  on each wake-up
+- perf: `AppendLogMutationStore` re-encodes only new or changed mutations (flat
+  payloads)
+- fix: `AppendLogMutationStore.compact()` before `load()` erased the file
+- fix: a failed dead-letter save lost the mutation; it now stays queued, and
+  `onDropped` is not called for it
+- fix: a change whose save failed could be written by a later save
+
+Behaviour changes:
+
+- A mutation enqueued during a flush (for example by the handler) is now sent
+  by that flush, as documented, without another `flush()` call.
+- `discardDeadLetter` and `clearDeadLetters` now dead-letter the pending
+  mutations that depend on the discarded ones instead of letting them be sent.
+- The dead letter is saved before the mutation is removed from the queue.
+
 ## 0.2.1
 
 - fix: shorten the pubspec `description` to the 60-180 characters pub.dev asks for,
