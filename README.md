@@ -51,6 +51,8 @@ but "create note 2" should not wait for either.
 - **Status stream.** `queue.status` emits pending / dead-letter counts and
   whether a flush is running.
 - **Batched writes.** Bursts of changes share one atomic file write.
+- **Control.** `cancel`, `pause` / `resume`, per-mutation `events` and a
+  `handlerTimeout`.
 - **No dependencies**, and no platform code.
 
 ## Platform support
@@ -181,6 +183,44 @@ await queue.retryDeadLetter(id); // back in the queue, attempts reset
 
 queue.status.listen((s) => log('${s.pending} pending, ${s.deadLetters} dead'));
 ```
+
+## Control and observation
+
+```dart
+final queue = OfflineQueue(
+  store: store,
+  handler: (m) async {
+    final res = await api.send(m);
+    // Honour Retry-After; counts as a failed attempt.
+    if (res.statusCode == 429) throw RetryLater(res.retryAfter);
+  },
+  handlerTimeout: const Duration(seconds: 30), // a stuck send is retried
+  backoff: const BackoffPolicy(jitter: 0.2), // up to 20% shorter, at random
+  deadLetterLimit: 100, // keep the newest 100
+);
+
+// One save: all are stored, or none.
+await queue.enqueueAll(const [
+  MutationDraft(type: 'notes/create', entityKey: 'note:1'),
+  MutationDraft(type: 'notes/create', entityKey: 'note:2'),
+]);
+
+await queue.cancel(entityKey: 'note:2'); // or cancel(id: ...)
+queue.pause(); // no new sends until resume()
+queue.resume();
+
+queue.events.listen((e) => log('${e.type.name}: ${e.mutation}'));
+final result = await queue.flushWithResult();
+log('${result.sent} sent, ${result.failed} failed, ${result.dropped} dropped');
+
+await queue.retryAllDeadLetters(where: (m) => m.type.startsWith('notes/'));
+```
+
+`cancel` also cancels the pending mutations that depend on a cancelled one, and
+cannot stop one being sent. `handlerTimeout` cannot stop your handler either, so
+the server may get the same id twice. Discarding a dead letter
+(`discardDeadLetter`, `clearDeadLetters`, `deadLetterLimit`) dead-letters what
+still depends on it.
 
 A mutation that depends on a dead-lettered one is dead-lettered too. Priority
 only reorders mutations of one entity, never across entities.
