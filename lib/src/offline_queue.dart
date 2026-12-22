@@ -314,34 +314,40 @@ class OfflineQueue {
   }
 
   /// Starts every mutation that may run now (one per entity at a time) and
-  /// re-checks whenever one finishes, until nothing can start or run.
+  /// re-checks whenever some finish, until nothing can start or run.
   Future<void> _runFlush(Set<String> blocked) async {
     await _ensureLoaded();
     // Mutations enqueued during this round wait for the next one.
     final roundIds = {for (final m in _items) m.id};
-    final running = <String, Future<void>>{};
+    final running = <String>{};
+    // One signal per wake-up: `Future.any` over the running sends would add a
+    // listener to each of them every time, which is quadratic.
+    Completer<void>? finished;
     Object? failure;
     StackTrace? failureTrace;
     while (true) {
-      if (failure == null) {
-        final room = (maxConcurrency ?? 1 << 30) - running.length;
-        final ready = _readyJobs(roundIds, blocked, running.keys.toSet());
-        for (final job in ready.take(room < 0 ? 0 : room)) {
-          running[job.entityKey] = job
-              .run(blocked)
-              .catchError((Object error, StackTrace trace) {
-                failure ??= error;
-                failureTrace ??= trace;
-              })
-              .whenComplete(() {
-                running.remove(
-                  job.entityKey,
-                ); // not returned: it is this future
-              });
+      final room = (maxConcurrency ?? 1 << 30) - running.length;
+      if (failure == null && room > 0) {
+        for (final job in _readyJobs(roundIds, blocked, running).take(room)) {
+          running.add(job.entityKey);
+          unawaited(
+            job
+                .run(blocked)
+                .catchError((Object error, StackTrace trace) {
+                  failure ??= error;
+                  failureTrace ??= trace;
+                })
+                .whenComplete(() {
+                  running.remove(job.entityKey);
+                  final signal = finished;
+                  finished = null;
+                  signal?.complete();
+                }),
+          );
         }
       }
       if (running.isEmpty) break;
-      await Future.any(running.values.toList());
+      await (finished = Completer<void>()).future;
     }
     final error = failure;
     if (error != null) Error.throwWithStackTrace(error, failureTrace!);
@@ -353,8 +359,9 @@ class OfflineQueue {
     Set<String> busy,
   ) {
     final now = _clock();
-    final entityOf = {for (final m in _items) m.id: m.entityKey};
-    final deadIds = {for (final m in _dead) m.id};
+    // Built only if some mutation has dependencies.
+    late final entityOf = {for (final m in _items) m.id: m.entityKey};
+    late final deadIds = {for (final m in _dead) m.id};
     final best = <String, Mutation>{};
     for (final m in _items) {
       if (!roundIds.contains(m.id)) continue;
@@ -371,7 +378,9 @@ class OfflineQueue {
     }
     final jobs = <_Job>[];
     for (final m in best.values) {
-      final deadDependency = m.dependsOn.where(deadIds.contains).firstOrNull;
+      final deadDependency = m.dependsOn.isEmpty
+          ? null
+          : m.dependsOn.where((d) => deadIds.contains(d)).firstOrNull;
       if (deadDependency != null) {
         jobs.add(
           _Job(

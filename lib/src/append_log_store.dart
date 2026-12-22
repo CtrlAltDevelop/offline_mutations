@@ -27,6 +27,7 @@ final class AppendLogMutationStore implements MutationStore {
   final int compactAfter;
 
   Map<String, String>? _live; // id -> encoded mutation, in queue order
+  final _encoded = Expando<String>();
   int _lines = 0;
   bool _needsRewrite = false;
   Future<void> _serial = Future.value();
@@ -97,9 +98,22 @@ final class AppendLogMutationStore implements MutationStore {
   Mutation _decode(String encoded) =>
       Mutation.fromJson(jsonDecode(encoded) as Map<String, Object?>);
 
+  /// Encodes [mutation], reusing the last result for the same object. A nested
+  /// payload can be changed in place, so only flat ones are remembered.
+  String _encode(Mutation mutation) {
+    final known = _encoded[mutation];
+    if (known != null) return known;
+    final encoded = jsonEncode(mutation.toJson());
+    final flat = mutation.payload.values.every(
+      (v) => v == null || v is String || v is num || v is bool,
+    );
+    if (flat) _encoded[mutation] = encoded;
+    return encoded;
+  }
+
   @override
   Future<void> save(List<Mutation> mutations) {
-    final next = {for (final m in mutations) m.id: jsonEncode(m.toJson())};
+    final next = {for (final m in mutations) m.id: _encode(m)};
     final run = _serial.then((_) => _save(next));
     _serial = run.then((_) {}, onError: (Object _) {});
     return run;
