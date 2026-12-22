@@ -1,9 +1,6 @@
-## Unreleased
-
-- Lowered the minimum Dart SDK from 3.12 to 3.4.
-
 ## 0.3.0
 
+- Lowered the minimum Dart SDK from 3.12 to 3.4.
 - feat: `cancel` pending mutations by id or entity
 - feat: `pause`, `resume`, `isPaused` and `QueueStatus.isPaused`
 - feat: `events` stream of `QueueEvent`s
