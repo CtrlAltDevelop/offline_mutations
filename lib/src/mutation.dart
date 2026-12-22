@@ -1,3 +1,5 @@
+import 'dart:math';
+
 /// A single queued write, e.g. "rename note 42".
 ///
 /// [id] doubles as an idempotency key: send it to your server (for example as
@@ -20,20 +22,21 @@ final class Mutation {
     this.mergeKey,
     this.retryAt,
     this.lastError,
-  }) : payload = Map.unmodifiable(payload),
-       dependsOn = List.unmodifiable(dependsOn),
-       createdAt = createdAt ?? DateTime.now().toUtc();
+  })  : payload = Map.unmodifiable(payload),
+        dependsOn = List.unmodifiable(dependsOn),
+        createdAt = createdAt ?? DateTime.now().toUtc();
 
   /// Reads a mutation written by [toJson]; throws [FormatException] otherwise.
   factory Mutation.fromJson(Map<String, Object?> json) {
-    if (json case {
-      'id': final String id,
-      'entityKey': final String entityKey,
-      'type': final String type,
-      'payload': final Map<String, Object?> payload,
-      'attempts': final int attempts,
-      'createdAt': final String createdAt,
-    }) {
+    if (json
+        case {
+          'id': final String id,
+          'entityKey': final String entityKey,
+          'type': final String type,
+          'payload': final Map<String, Object?> payload,
+          'attempts': final int attempts,
+          'createdAt': final String createdAt,
+        }) {
       return Mutation(
         id: id,
         entityKey: entityKey,
@@ -97,39 +100,39 @@ final class Mutation {
     DateTime? retryAt,
     bool clearRetryAt = false,
     String? lastError,
-  }) => Mutation(
-    id: id,
-    entityKey: entityKey,
-    type: type,
-    payload: payload ?? this.payload,
-    attempts: attempts ?? this.attempts,
-    createdAt: createdAt,
-    priority: priority ?? this.priority,
-    dependsOn: dependsOn,
-    mergeKey: mergeKey,
-    retryAt: clearRetryAt ? null : retryAt ?? this.retryAt,
-    lastError: lastError ?? this.lastError,
-  );
+  }) =>
+      Mutation(
+        id: id,
+        entityKey: entityKey,
+        type: type,
+        payload: payload ?? this.payload,
+        attempts: attempts ?? this.attempts,
+        createdAt: createdAt,
+        priority: priority ?? this.priority,
+        dependsOn: dependsOn,
+        mergeKey: mergeKey,
+        retryAt: clearRetryAt ? null : retryAt ?? this.retryAt,
+        lastError: lastError ?? this.lastError,
+      );
 
   /// JSON form understood by [Mutation.fromJson]. Optional fields are only
   /// written when set, so files stay readable by older versions.
   Map<String, Object?> toJson() => {
-    'id': id,
-    'entityKey': entityKey,
-    'type': type,
-    'payload': payload,
-    'attempts': attempts,
-    'createdAt': createdAt.toIso8601String(),
-    if (priority != 0) 'priority': priority,
-    if (dependsOn.isNotEmpty) 'dependsOn': dependsOn,
-    if (mergeKey != null) 'mergeKey': mergeKey,
-    if (retryAt != null) 'retryAt': retryAt!.toIso8601String(),
-    if (lastError != null) 'lastError': lastError,
-  };
+        'id': id,
+        'entityKey': entityKey,
+        'type': type,
+        'payload': payload,
+        'attempts': attempts,
+        'createdAt': createdAt.toIso8601String(),
+        if (priority != 0) 'priority': priority,
+        if (dependsOn.isNotEmpty) 'dependsOn': dependsOn,
+        if (mergeKey != null) 'mergeKey': mergeKey,
+        if (retryAt != null) 'retryAt': retryAt!.toIso8601String(),
+        if (lastError != null) 'lastError': lastError,
+      };
 
   @override
-  String toString() =>
-      'Mutation($type on $entityKey, id: $id, '
+  String toString() => 'Mutation($type on $entityKey, id: $id, '
       'attempts: $attempts)';
 }
 
@@ -144,6 +147,19 @@ final class PermanentFailure implements Exception {
 
   @override
   String toString() => 'PermanentFailure: $message';
+}
+
+/// Throw from a handler to say when to try again, e.g. from a `Retry-After`
+/// header. It counts as a failed attempt, and [delay] replaces the backoff.
+final class RetryLater implements Exception {
+  /// Retry no sooner than [delay] from now.
+  const RetryLater(this.delay);
+
+  /// How long to wait.
+  final Duration delay;
+
+  @override
+  String toString() => 'RetryLater: $delay';
 }
 
 /// Throw from a handler when the server rejected the write because its data
@@ -161,14 +177,16 @@ final class ConflictException implements Exception {
 }
 
 /// Delay before retrying a failed mutation: `base * factor^(attempts - 1)`,
-/// never more than [max].
+/// never more than [max], shortened by up to [jitter].
 final class BackoffPolicy {
   /// Creates a policy; the defaults give 1s, 2s, 4s ... up to 5 minutes.
   const BackoffPolicy({
     this.base = const Duration(seconds: 1),
     this.factor = 2,
     this.max = const Duration(minutes: 5),
-  });
+    this.jitter = 0,
+    this.random,
+  }) : assert(jitter >= 0 && jitter <= 1, 'jitter must be between 0 and 1');
 
   /// Delay after the first failure.
   final Duration base;
@@ -179,13 +197,24 @@ final class BackoffPolicy {
   /// Upper bound for the delay.
   final Duration max;
 
+  /// Fraction (0 to 1) of the delay that is randomly taken off, so many
+  /// clients do not retry at the same moment. 0 (default) is exact.
+  final double jitter;
+
+  /// Source of the jitter; pass a seeded one in tests.
+  final Random? random;
+
+  static final _random = Random();
+
   /// How long to wait after the [attempts]-th failure (1 = first).
   Duration delayFor(int attempts) {
     var micros = base.inMicroseconds.toDouble();
     for (var i = 1; i < attempts && micros < max.inMicroseconds; i++) {
       micros *= factor;
     }
-    return Duration(microseconds: micros.clamp(0, max.inMicroseconds).round());
+    var delay = micros.clamp(0, max.inMicroseconds);
+    if (jitter > 0) delay *= 1 - jitter * (random ?? _random).nextDouble();
+    return Duration(microseconds: delay.round());
   }
 }
 
@@ -196,6 +225,7 @@ final class QueueStatus {
     required this.pending,
     required this.deadLetters,
     required this.isFlushing,
+    this.isPaused = false,
     this.nextRetryAt,
   });
 
@@ -208,11 +238,14 @@ final class QueueStatus {
   /// Whether a flush is running.
   final bool isFlushing;
 
+  /// Whether sending is paused.
+  final bool isPaused;
+
   /// Earliest backoff expiry among pending mutations, if any.
   final DateTime? nextRetryAt;
 
   @override
   String toString() =>
       'QueueStatus(pending: $pending, deadLetters: $deadLetters, '
-      'isFlushing: $isFlushing, nextRetryAt: $nextRetryAt)';
+      'isFlushing: $isFlushing, isPaused: $isPaused, nextRetryAt: $nextRetryAt)';
 }

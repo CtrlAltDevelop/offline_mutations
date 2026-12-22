@@ -21,18 +21,18 @@ void main() {
     BackoffPolicy? backoff,
     int maxAttempts = 5,
     MutationStore? deadLetterStore,
-  }) => OfflineQueue(
-    store: store,
-    handler:
-        handler ??
-        (m) async {
-          sent.add(m.type);
-        },
-    backoff: backoff,
-    maxAttempts: maxAttempts,
-    deadLetterStore: deadLetterStore,
-    clock: () => clock,
-  );
+  }) =>
+      OfflineQueue(
+        store: store,
+        handler: handler ??
+            (m) async {
+              sent.add(m.type);
+            },
+        backoff: backoff,
+        maxAttempts: maxAttempts,
+        deadLetterStore: deadLetterStore,
+        clock: () => clock,
+      );
 
   group('BackoffPolicy', () {
     test('doubles the delay per attempt and caps at max', () {

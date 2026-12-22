@@ -1,15 +1,22 @@
 # offline_mutations
 
-**▶ [Live demo](https://ctrlaltdevelop.github.io/offline_mutations/)** — switch a fake server offline, queue edits, and watch
+<p align="center">
+  <a href="https://ctrlaltdev.me/offline_mutations/">
+    <img src="https://img.shields.io/badge/%E2%96%B6_LIVE_DEMO-Try_it_in_your_browser-0175C2?style=for-the-badge&logo=dart&logoColor=white&labelColor=0F172A" alt="Live demo: try it in your browser" height="44">
+  </a>
+</p>
+
+In it you can switch a fake server offline, queue edits, and watch
 them arrive in order.
 
 [![pub package](https://img.shields.io/pub/v/offline_mutations.svg)](https://pub.dev/packages/offline_mutations)
 [![pub points](https://img.shields.io/pub/points/offline_mutations)](https://pub.dev/packages/offline_mutations/score)
-[![CI](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml/badge.svg)](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml)
+[![pub likes](https://img.shields.io/pub/likes/offline_mutations)](https://pub.dev/packages/offline_mutations/score)
+[![CI](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CtrlAltDevelop/offline_mutations/actions/workflows/ci.yml?query=branch%3Amain)
 [![license: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/CtrlAltDevelop/offline_mutations/blob/main/LICENSE)
-[![live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ctrlaltdevelop.github.io/offline_mutations/)
-[![Dart](https://img.shields.io/badge/Dart-%5E3.12-0175C2?logo=dart&logoColor=white)](https://dart.dev)
-[![last commit](https://img.shields.io/github/last-commit/CtrlAltDevelop/offline_mutations)](https://github.com/CtrlAltDevelop/offline_mutations/commits)
+[![live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ctrlaltdev.me/offline_mutations/)
+[![Dart](https://img.shields.io/badge/Dart-%5E3.4-0175C2?logo=dart&logoColor=white)](https://dart.dev)
+[![last commit](https://img.shields.io/github/last-commit/CtrlAltDevelop/offline_mutations/main)](https://github.com/CtrlAltDevelop/offline_mutations/commits/main)
 
 A persistent outbox for writes made while offline, for Dart and Flutter.
 
@@ -44,6 +51,8 @@ but "create note 2" should not wait for either.
 - **Status stream.** `queue.status` emits pending / dead-letter counts and
   whether a flush is running.
 - **Batched writes.** Bursts of changes share one atomic file write.
+- **Control.** `cancel`, `pause` / `resume`, per-mutation `events` and a
+  `handlerTimeout`.
 - **No dependencies**, and no platform code.
 
 ## Platform support
@@ -58,7 +67,7 @@ or similar. See [Storage](#storage).
 
 ## Requirements
 
-- Dart `^3.12.0`
+- Dart `^3.4.0`
 - Flutter is optional
 
 ## Installation
@@ -175,6 +184,44 @@ await queue.retryDeadLetter(id); // back in the queue, attempts reset
 queue.status.listen((s) => log('${s.pending} pending, ${s.deadLetters} dead'));
 ```
 
+## Control and observation
+
+```dart
+final queue = OfflineQueue(
+  store: store,
+  handler: (m) async {
+    final res = await api.send(m);
+    // Honour Retry-After; counts as a failed attempt.
+    if (res.statusCode == 429) throw RetryLater(res.retryAfter);
+  },
+  handlerTimeout: const Duration(seconds: 30), // a stuck send is retried
+  backoff: const BackoffPolicy(jitter: 0.2), // up to 20% shorter, at random
+  deadLetterLimit: 100, // keep the newest 100
+);
+
+// One save: all are stored, or none.
+await queue.enqueueAll(const [
+  MutationDraft(type: 'notes/create', entityKey: 'note:1'),
+  MutationDraft(type: 'notes/create', entityKey: 'note:2'),
+]);
+
+await queue.cancel(entityKey: 'note:2'); // or cancel(id: ...)
+queue.pause(); // no new sends until resume()
+queue.resume();
+
+queue.events.listen((e) => log('${e.type.name}: ${e.mutation}'));
+final result = await queue.flushWithResult();
+log('${result.sent} sent, ${result.failed} failed, ${result.dropped} dropped');
+
+await queue.retryAllDeadLetters(where: (m) => m.type.startsWith('notes/'));
+```
+
+`cancel` also cancels the pending mutations that depend on a cancelled one, and
+cannot stop one being sent. `handlerTimeout` cannot stop your handler either, so
+the server may get the same id twice. Discarding a dead letter
+(`discardDeadLetter`, `clearDeadLetters`, `deadLetterLimit`) dead-letters what
+still depends on it.
+
 A mutation that depends on a dead-lettered one is dead-lettered too. Priority
 only reorders mutations of one entity, never across entities.
 
@@ -223,7 +270,7 @@ class MyStore implements MutationStore {
 ## Example app
 
 Run it in your browser at the
-[live demo](https://ctrlaltdevelop.github.io/offline_mutations/), or from
+[live demo](https://ctrlaltdev.me/offline_mutations/), or from
 [`example/`](example). It is a Flutter app with three pages and a fake server
 you can switch offline:
 

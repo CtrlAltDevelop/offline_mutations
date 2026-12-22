@@ -14,8 +14,8 @@ final class AutoFlush {
       throw ArgumentError('Pass an interval, a trigger, or both.');
     }
     void run() => flush().catchError((Object error, StackTrace trace) {
-      (onError ?? Zone.current.handleUncaughtError)(error, trace);
-    });
+          (onError ?? Zone.current.handleUncaughtError)(error, trace);
+        });
     if (interval != null) _timer = Timer.periodic(interval, (_) => run());
     _subscription = trigger?.listen((_) => run());
   }
