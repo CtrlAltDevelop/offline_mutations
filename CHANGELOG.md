@@ -1,3 +1,10 @@
+## 0.3.1
+
+No change to the package's API or behaviour.
+
+- Search engines: canonical URL, clearer title, description and introduction on the published web page.
+- CI: updated the GitHub Actions versions used by the workflows.
+
 ## 0.3.0
 
 - Lowered the minimum Dart SDK from 3.12 to 3.4.
