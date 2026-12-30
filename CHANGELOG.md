@@ -1,4 +1,4 @@
-## Unreleased
+## 0.4.0 - 2026-12-30
 
 - feat: `waitFor(id)` completes with how a mutation left the queue
 - feat: `watchPending` streams the pending mutations, optionally of one entity
