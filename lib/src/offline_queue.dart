@@ -6,6 +6,9 @@ import 'mutation.dart';
 import 'mutation_store.dart';
 import 'queue_types.dart';
 
+part 'auto_retry.dart';
+part 'queue_editing.dart';
+
 /// Sends one mutation to your backend. Throw to signal failure:
 /// [PermanentFailure] drops the mutation, any other [Exception] retries it.
 typedef MutationHandler = Future<void> Function(Mutation mutation);
