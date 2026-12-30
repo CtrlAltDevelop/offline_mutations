@@ -381,37 +381,50 @@ class OfflineQueue {
   /// Returns the resulting mutations in the order of [drafts].
   Future<List<Mutation>> enqueueAll(Iterable<MutationDraft> drafts) async {
     await _ensureLoaded();
-    var items = _items;
+    final items = List.of(_items);
+    final indexOf = {for (var i = 0; i < items.length; i++) items[i].id: i};
+    // Built only if a draft has a mergeKey.
+    Map<(String, String), int>? mergeable;
+    bool canMerge(Mutation m) =>
+        !_sending.contains(m.id) && !_dropping.contains(m.id);
     final results = <Mutation>[];
     final changed = <String, Mutation>{};
     final events = <QueueEvent>[];
     for (final draft in drafts) {
       final id = draft.id ?? (_idGenerator?.call() ?? _newId());
-      final existing = items.indexWhere((m) => m.id == id);
-      if (existing >= 0) {
+      final existing = indexOf[id];
+      if (existing != null) {
         results.add(items[existing]);
         continue;
       }
-      final target = draft.mergeKey == null
-          ? -1
-          : items.indexWhere(
-              (m) =>
-                  m.entityKey == draft.entityKey &&
-                  m.mergeKey == draft.mergeKey &&
-                  !_sending.contains(m.id),
-            );
+      final mergeKey = draft.mergeKey;
+      int? target;
+      if (mergeKey != null) {
+        if (mergeable == null) {
+          mergeable = {};
+          for (var i = 0; i < items.length; i++) {
+            final m = items[i];
+            final key = m.mergeKey;
+            if (key != null && canMerge(m)) {
+              mergeable.putIfAbsent((m.entityKey, key), () => i);
+            }
+          }
+        }
+        target = mergeable[(draft.entityKey, mergeKey)];
+      }
       final Mutation mutation;
-      if (target >= 0) {
+      if (target != null) {
         final old = items[target];
         mutation = old.copyWith(
           payload: draft.mergePayload?.call(old.payload, draft.payload) ??
               draft.payload,
           priority:
               draft.priority > old.priority ? draft.priority : old.priority,
+          dependsOn: _mergedDependencies(old, draft.dependsOn, items, indexOf),
           attempts: 0,
           clearRetryAt: true,
         );
-        items = [...items]..[target] = mutation;
+        items[target] = mutation;
         events.add(QueueEvent(QueueEventType.merged, mutation));
       } else {
         mutation = Mutation(
@@ -421,10 +434,14 @@ class OfflineQueue {
           payload: draft.payload,
           priority: draft.priority,
           dependsOn: draft.dependsOn,
-          mergeKey: draft.mergeKey,
+          mergeKey: mergeKey,
           createdAt: _clock(),
         );
-        items = [...items, mutation];
+        indexOf[id] = items.length;
+        if (mergeKey != null) {
+          mergeable![(draft.entityKey, mergeKey)] = items.length;
+        }
+        items.add(mutation);
         events.add(QueueEvent(QueueEventType.enqueued, mutation));
       }
       changed[mutation.id] = mutation;
@@ -444,6 +461,36 @@ class OfflineQueue {
       _eventController?.add(event);
     }
     return results;
+  }
+
+  /// The dependencies of [old] plus the [added] ones, leaving out any that
+  /// would make [old] wait for itself.
+  List<String> _mergedDependencies(
+    Mutation old,
+    List<String> added,
+    List<Mutation> items,
+    Map<String, int> indexOf,
+  ) {
+    // A fresh `seen` per id (one shared between them would forget which paths
+    // led back), and no recursion, so long chains cannot overflow the stack.
+    bool waitsOnOld(String from) {
+      final seen = <String>{};
+      final todo = [from];
+      while (todo.isNotEmpty) {
+        final id = todo.removeLast();
+        if (id == old.id) return true;
+        final index = indexOf[id];
+        if (index != null && seen.add(id)) todo.addAll(items[index].dependsOn);
+      }
+      return false;
+    }
+
+    final known = old.dependsOn.toSet();
+    return [
+      ...old.dependsOn,
+      for (final id in added)
+        if (!waitsOnOld(id) && known.add(id)) id,
+    ];
   }
 
   /// Tries to send everything pending, including mutations enqueued while a
@@ -567,7 +614,10 @@ class OfflineQueue {
     for (final m in best.values) {
       final deadDependency = m.dependsOn.isEmpty
           ? null
-          : m.dependsOn.where((d) => deadIds.contains(d)).firstOrNull;
+          // One that is pending again (enqueued anew) is waited for instead.
+          : m.dependsOn
+              .where((d) => deadIds.contains(d) && !entityOf.containsKey(d))
+              .firstOrNull;
       if (deadDependency != null) {
         jobs.add(
           _Job(m.entityKey, (_) => _drop(m, _deadDependency(deadDependency))),
@@ -611,7 +661,14 @@ class OfflineQueue {
       }
       _sent++;
       _event(QueueEventType.sent, mutation);
-      await _remove(mutation.id);
+      // An id that was dead-lettered, enqueued again and now sent must not
+      // still count as dead for what depends on it. Both lists change before
+      // the first await, so `waitFor` never sees a sent mutation as pending.
+      await Future.wait([
+        if (_dead.any((m) => m.id == mutation.id))
+          _letters.commit(_without({mutation.id})),
+        _remove(mutation.id),
+      ]);
     } finally {
       _sending.remove(mutation.id);
     }
@@ -634,10 +691,19 @@ class OfflineQueue {
       return;
     }
     final attempts = mutation.attempts + 1;
-    final next = resolved.copyWith(
+    // The id is what says which mutation is replaced; a different one would
+    // leave the old mutation queued and resent forever.
+    final next = Mutation(
+      id: mutation.id,
+      entityKey: resolved.entityKey,
+      type: resolved.type,
+      payload: resolved.payload,
       attempts: attempts,
+      createdAt: resolved.createdAt,
+      priority: resolved.priority,
+      dependsOn: resolved.dependsOn,
+      mergeKey: resolved.mergeKey,
       lastError: '$conflict',
-      clearRetryAt: true,
     );
     if (attempts >= maxAttempts) {
       await _drop(next, conflict);
