@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  check: # the name branch protection on main requires
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
