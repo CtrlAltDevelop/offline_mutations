@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'codec.dart';
 import 'mutation.dart';
 import 'mutation_store.dart';
 
@@ -44,8 +45,21 @@ final class AppendLogMutationStore implements MutationStore {
       _live = live;
       return const [];
     }
-    final text = await file.readAsString();
+    final bytes = await file.readAsBytes();
+    var torn = false;
+    String text;
+    try {
+      text = utf8.decode(bytes);
+    } on FormatException {
+      // A crash can cut an appended line inside a multi-byte character. Only
+      // that last line may be dropped; a legacy file is never appended to.
+      final end = bytes.lastIndexOf(0x0A) + 1;
+      if (end == 0 || bytes.first == 0x5B) rethrow;
+      text = utf8.decode(bytes.sublist(0, end));
+      torn = true;
+    }
     if (text.trim().isEmpty) {
+      _needsRewrite = torn;
       _live = live;
       return const [];
     }
@@ -56,7 +70,9 @@ final class AppendLogMutationStore implements MutationStore {
       return items;
     }
     final rows = text.split('\n');
-    _needsRewrite = !text.endsWith('\n');
+    _needsRewrite = torn || !text.endsWith('\n');
+    // The last object parsed per id, so live rows are not parsed twice.
+    final parsed = <String, Mutation>{};
     for (var i = 0; i < rows.length; i++) {
       if (rows[i].trim().isEmpty) continue;
       final Object? row;
@@ -69,36 +85,33 @@ final class AppendLogMutationStore implements MutationStore {
         }
         throw FormatException('Corrupt line ${i + 1} in ${file.path}');
       }
-      _apply(row, live);
+      _apply(row, live, parsed);
       _lines++;
     }
     _live = live;
-    return [for (final v in live.values) _decode(v)];
+    return [
+      for (final e in live.entries) _remember(parsed[e.key]!, e.value),
+    ];
   }
 
   List<Mutation> _loadLegacy(String text, Map<String, String> live) {
-    final decoded = jsonDecode(text);
-    if (decoded is! List<Object?>) {
-      throw FormatException('Expected a JSON list in ${file.path}');
-    }
-    final items = [
-      for (final item in decoded)
-        if (item case final Map<String, Object?> map)
-          Mutation.fromJson(map)
-        else
-          throw FormatException('Malformed entry in ${file.path}: $item'),
-    ];
+    final items = decodeMutations(text, file.path);
     for (final item in items) {
       live[item.id] = jsonEncode(item.toJson());
     }
     return items;
   }
 
-  void _apply(Object? row, Map<String, String> live) {
+  void _apply(
+    Object? row,
+    Map<String, String> live,
+    Map<String, Mutation> parsed,
+  ) {
     switch (row) {
       case {'put': final Map<String, Object?> json}:
         final mutation = Mutation.fromJson(json);
         live[mutation.id] = jsonEncode(mutation.toJson());
+        parsed[mutation.id] = mutation;
       case {'del': final String id}:
         live.remove(id);
       default:
@@ -106,19 +119,22 @@ final class AppendLogMutationStore implements MutationStore {
     }
   }
 
-  Mutation _decode(String encoded) =>
-      Mutation.fromJson(jsonDecode(encoded) as Map<String, Object?>);
-
-  /// Encodes [mutation], reusing the last result for the same object. A nested
-  /// payload can be changed in place, so only flat ones are remembered.
-  String _encode(Mutation mutation) {
-    final known = _encoded[mutation];
-    if (known != null) return known;
-    final encoded = jsonEncode(mutation.toJson());
+  /// Keeps the encoded form of [mutation]. A nested payload can be changed in
+  /// place, so only flat ones are remembered.
+  Mutation _remember(Mutation mutation, String encoded) {
     final flat = mutation.payload.values.every(
       (v) => v == null || v is String || v is num || v is bool,
     );
     if (flat) _encoded[mutation] = encoded;
+    return mutation;
+  }
+
+  /// Encodes [mutation], reusing the last result for the same object.
+  String _encode(Mutation mutation) {
+    final known = _encoded[mutation];
+    if (known != null) return known;
+    final encoded = jsonEncode(mutation.toJson());
+    _remember(mutation, encoded);
     return encoded;
   }
 

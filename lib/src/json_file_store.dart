@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'codec.dart';
 import 'mutation.dart';
 import 'mutation_store.dart';
 
@@ -19,20 +20,9 @@ final class JsonFileMutationStore implements MutationStore {
   @override
   Future<List<Mutation>> load() async {
     if (!await file.exists()) return const [];
-    final text = await file.readAsString();
-    if (text.trim().isEmpty) return const [];
-
-    final decoded = jsonDecode(text);
-    if (decoded is! List<Object?>) {
-      throw FormatException('Expected a JSON list in ${file.path}');
-    }
-    return [
-      for (final item in decoded)
-        if (item case final Map<String, Object?> map)
-          Mutation.fromJson(map)
-        else
-          throw FormatException('Malformed entry in ${file.path}: $item'),
-    ];
+    // Decoded by hand: readAsString reports bad bytes as a file system error.
+    final text = utf8.decode(await file.readAsBytes());
+    return decodeMutations(text, file.path);
   }
 
   @override
@@ -68,9 +58,13 @@ final class _Writer {
     Future<void> Function(List<Mutation>) write,
   ) {
     _latest = mutations;
+    // A write that is waiting will store this list too. Checked first because
+    // there is a moment where nothing runs but one is still waiting.
+    final waiting = _waiting;
+    if (waiting != null) return waiting;
     final running = _running;
     if (running == null) return _start(write);
-    return _waiting ??= running.then((_) {}, onError: (Object _) {}).then((_) {
+    return _waiting = running.then((_) {}, onError: (Object _) {}).then((_) {
       _waiting = null;
       return _start(write);
     });

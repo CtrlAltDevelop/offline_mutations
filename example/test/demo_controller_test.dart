@@ -35,6 +35,16 @@ void main() {
     expect(controller.server['note:2'], ['create']);
   });
 
+  test('sendFirst reorders a note and states say why each waits', () async {
+    await controller.enqueue('note:1', 'create');
+    await controller.enqueue('note:1', 'rename');
+
+    await controller.sendFirst(controller.pending.last.id);
+    await controller.setOnline(true);
+
+    expect(controller.server['note:1'], ['rename', 'create']);
+  });
+
   test('a rejecting server drops mutations instead of retrying', () async {
     controller.setServerRejects(true);
     await controller.setOnline(true);
