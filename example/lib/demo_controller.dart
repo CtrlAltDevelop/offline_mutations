@@ -49,6 +49,7 @@ class DemoController extends ChangeNotifier {
   int _titleCounter = 0;
   List<Mutation> _pending = const [];
   List<LogEntry> _log = const [];
+  Map<String, MutationState> _states = const {};
   Map<String, List<String>> _server = const {};
   final _seenKeys = <String>{};
 
@@ -63,6 +64,9 @@ class DemoController extends ChangeNotifier {
 
   /// Mutations still waiting to be sent.
   List<Mutation> get pending => _pending;
+
+  /// What holds each pending mutation back, by id.
+  Map<String, MutationState> get states => _states;
 
   /// Newest-first activity log.
   List<LogEntry> get log => _log;
@@ -96,6 +100,13 @@ class DemoController extends ChangeNotifier {
     await _refresh();
   }
 
+  /// Moves the pending mutation [id] ahead of the others of its note.
+  Future<void> sendFirst(String id) async {
+    final highest = _pending.fold(0, (p, m) => m.priority > p ? m.priority : p);
+    await _queue.update(id, priority: highest + 1);
+    await _refresh();
+  }
+
   /// Tries to send everything pending.
   Future<void> flush() async {
     if (_flushing) {
@@ -122,7 +133,8 @@ class DemoController extends ChangeNotifier {
       );
       throw Exception('offline');
     }
-    if (_serverRejects) throw const PermanentFailure('422 rejected');
+    // Maps the status to PermanentFailure, ConflictException or a retry.
+    if (_serverRejects) throwForStatus(422, body: 'rejected');
 
     // A real server would dedupe on the Idempotency-Key header like this.
     if (_seenKeys.add(mutation.id)) {
@@ -145,7 +157,9 @@ class DemoController extends ChangeNotifier {
   }
 
   Future<void> _refresh() async {
-    _pending = await _queue.pending;
+    final pending = await _queue.pending;
+    _states = {for (final m in pending) m.id: ?await _queue.stateOf(m.id)};
+    _pending = pending;
     _notify();
   }
 

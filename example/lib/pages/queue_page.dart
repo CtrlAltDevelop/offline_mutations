@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:offline_mutations/offline_mutations.dart';
 
@@ -19,6 +20,9 @@ class QueuePage extends StatelessWidget {
         final groups = <String, List<Mutation>>{};
         for (final m in controller.pending) {
           (groups[m.entityKey] ??= []).add(m);
+        }
+        for (final group in groups.values) {
+          mergeSort(group, compare: (a, b) => b.priority - a.priority);
         }
         if (groups.isEmpty) {
           return const Center(child: Text('Nothing pending'));
@@ -48,10 +52,20 @@ class QueuePage extends StatelessWidget {
                       ListTile(
                         leading: CircleAvatar(child: Text('${index + 1}')),
                         title: Text(m.type),
-                        subtitle: Text('key ${m.id}'),
-                        trailing: m.attempts > 0
-                            ? Chip(label: Text('failed ×${m.attempts}'))
-                            : null,
+                        subtitle: Text(
+                          [
+                            ?controller.states[m.id]?.name,
+                            if (m.attempts > 0) 'failed ×${m.attempts}',
+                            'key ${m.id}',
+                          ].join(' · '),
+                        ),
+                        trailing: index == 0
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.vertical_align_top),
+                                tooltip: 'Send first',
+                                onPressed: () => controller.sendFirst(m.id),
+                              ),
                       ),
                   ],
                 ),
