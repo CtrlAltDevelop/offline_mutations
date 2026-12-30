@@ -53,17 +53,22 @@ but "create note 2" should not wait for either.
 - **Batched writes.** Bursts of changes share one atomic file write.
 - **Control.** `cancel`, `pause` / `resume`, per-mutation `events` and a
   `handlerTimeout`.
+- **Following writes.** `waitFor`, `watchPending` and `stateOf`.
+- **Editing the queue.** `update`, `retryNow`, `restore`,
+  `discardDeadLetters`.
+- **Helpers.** `startAutoRetry`, `MutationRouter`, `throwForStatus` and
+  `StringMutationStore`.
 - **No dependencies**, and no platform code.
 
 ## Platform support
 
 | | Android | iOS | macOS | Web | Linux | Windows |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: |
-| `OfflineQueue`, `InMemoryMutationStore` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `OfflineQueue`, `InMemoryMutationStore`, `StringMutationStore` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `JsonFileMutationStore`, `AppendLogMutationStore` | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
 
-On the web, implement `MutationStore` on top of `shared_preferences`, IndexedDB
-or similar. See [Storage](#storage).
+On the web, give `StringMutationStore` a way to read and write a string, or
+implement `MutationStore` on top of IndexedDB or similar. See [Storage](#storage).
 
 ## Requirements
 
@@ -225,16 +230,79 @@ still depends on it.
 A mutation that depends on a dead-lettered one is dead-lettered too. Priority
 only reorders mutations of one entity, never across entities.
 
+## Following your writes
+
+```dart
+final mutation = await queue.enqueue(type: 'notes/create', entityKey: 'n:1');
+unawaited(queue.flush());
+switch (await queue.waitFor(mutation.id)) { // does not flush by itself
+  case MutationOutcome.sent:
+    showSaved();
+  case MutationOutcome.dropped:
+    showRejected();
+  case MutationOutcome.cancelled || MutationOutcome.notPending:
+    break;
+}
+
+// The unsynced edits of one note, now and after every change.
+queue.watchPending(entityKey: 'n:1').listen(showUnsynced);
+
+// sending, waitingForDependency, waitingForEarlier, backingOff, paused, ready
+final state = await queue.stateOf(mutation.id);
+```
+
+## Editing the queue
+
+```dart
+// Change a mutation that has not been sent; null if it is too late.
+await queue.update(id, payload: {'title': 'New'}, priority: 5);
+
+await queue.retryNow(); // "Retry" button: end every backoff
+await queue.flush();
+
+// Move a queue to another store, or bring back a backup.
+await queue.restore(await oldStore.load());
+
+await queue.discardDeadLetters((m) => m.createdAt.isBefore(lastWeek));
+```
+
+## Helpers
+
+```dart
+// Flush when a retry falls due, instead of polling. Fresh mutations still
+// need flush() or startAutoFlush().
+final retries = queue.startAutoRetry(onError: (e, _) => log('$e'));
+await retries.stop();
+
+// One handler per type.
+final router = MutationRouter({
+  'notes/create': (m) async {
+    final res = await api.send(m);
+    // 409 -> ConflictException, 429/503 + Retry-After -> RetryLater,
+    // 422 -> PermanentFailure, 500 -> an ordinary retry.
+    throwForStatus(res.statusCode, retryAfter: res.headers['retry-after']);
+  },
+});
+final queue = OfflineQueue(store: store, handler: router.call);
+
+// Any place that holds a string, on any platform.
+final store = StringMutationStore(
+  read: () async => prefs.getString('outbox'),
+  write: (text) => prefs.setString('outbox', text),
+);
+```
+
 ## Storage
 
 | Store | Import | Use |
 | --- | --- | --- |
 | `InMemoryMutationStore` | `offline_mutations.dart` | tests, in-session retries |
+| `StringMutationStore` | `offline_mutations.dart` | web, `shared_preferences`, secure storage |
 | `JsonFileMutationStore` | `io.dart` | mobile and desktop |
 | `AppendLogMutationStore` | `io.dart` | large queues: appends only the changes, compacts atomically, reads `JsonFileMutationStore` files |
 
-Implement `MutationStore` (`load` / `save`) to use Drift, Hive,
-`shared_preferences` or anything else:
+Implement `MutationStore` (`load` / `save`) to use Drift, Hive or anything
+else:
 
 ```dart
 class MyStore implements MutationStore {
@@ -262,8 +330,9 @@ class MyStore implements MutationStore {
 
 - The whole queue is rewritten on every change, which is fine for hundreds of
   mutations, not millions.
-- There is no built-in timer or connectivity listener: `flush()` skips
-  mutations still backing off, so call it again at `nextRetryAt`.
+- There is no connectivity listener, and nothing runs on a timer unless you
+  start it: `flush()` skips mutations still backing off, so call it again at
+  `nextRetryAt` or use `startAutoRetry`.
 - The queue still writes the whole list per save; bursts are batched, but the
   size of each write grows with the queue.
 

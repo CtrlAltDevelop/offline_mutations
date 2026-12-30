@@ -1,3 +1,40 @@
+## Unreleased
+
+- feat: `waitFor(id)` completes with how a mutation left the queue
+- feat: `watchPending` streams the pending mutations, optionally of one entity
+- feat: `stateOf(id)` says why a mutation is or is not being sent
+- feat: `update` changes a pending mutation's payload or priority
+- feat: `retryNow` ends backoff waits
+- feat: `restore` puts stored or exported mutations back unchanged
+- feat: `discardDeadLetters` discards the dead letters matching a test
+- feat: `startAutoRetry` flushes when a retry falls due
+- feat: `MutationRouter`, one handler per mutation type
+- feat: `throwForStatus` turns an HTTP status and `Retry-After` into the right
+  failure
+- feat: `StringMutationStore` stores the queue in any string (works on web)
+- feat: `Mutation.copyWith(dependsOn:)`
+- perf: `enqueueAll` is linear instead of quadratic (20,000 mutations: about
+  1 s to under 0.1 s)
+- perf: `AppendLogMutationStore` parses each live mutation once on load and no
+  longer re-encodes everything on the first save (20,000 flat mutations: load
+  about 20% faster, first save about 40 ms to under 10 ms)
+- fix: a `ConflictResolver` returning a different id made the flush resend the
+  old mutation forever
+- fix: a merge dropped the `dependsOn` of the newer mutation
+- fix: a mutation could be merged into one that was expiring, and be lost with
+  it
+- fix: what depended on a dead-lettered id that was enqueued again was dropped
+- fix: `JsonFileMutationStore` could write the same temp file twice at once
+- fix: `AppendLogMutationStore` could not load a log torn inside a multi-byte
+  character
+- fix: invalid UTF-8 and wrongly typed fields now throw `FormatException`, as
+  documented, instead of `FileSystemException` or `TypeError`
+- fix: errors of an auto-flush `trigger` stream now reach `onError`
+
+Behaviour changes:
+
+- Sending a mutation removes a dead letter with the same id.
+
 ## 0.3.1
 
 No change to the package's API or behaviour.
