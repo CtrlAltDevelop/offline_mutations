@@ -1,3 +1,5 @@
+# Creating a GitHub release from main pushes the v<version> tag that starts this;
+# a tag without a release publishes nothing.
 name: Publish to pub.dev
 
 # Runs when a version tag such as v0.1.1 is pushed. Needs automated publishing
@@ -8,13 +10,28 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+*'
 
 jobs:
+  release:
+    name: A GitHub release exists
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+
   publish:
+    needs: release
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write # lets pub.dev verify this run, no stored secret
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: The tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: stable
