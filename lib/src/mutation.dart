@@ -37,6 +37,17 @@ final class Mutation {
           'attempts': final int attempts,
           'createdAt': final String createdAt,
         }) {
+      final priority = json['priority'];
+      final dependsOn = json['dependsOn'];
+      final mergeKey = json['mergeKey'];
+      final lastError = json['lastError'];
+      if (priority is! int? ||
+          dependsOn is! List<Object?>? ||
+          (dependsOn?.any((d) => d is! String) ?? false) ||
+          mergeKey is! String? ||
+          lastError is! String?) {
+        throw FormatException('Malformed mutation: $json');
+      }
       return Mutation(
         id: id,
         entityKey: entityKey,
@@ -44,14 +55,14 @@ final class Mutation {
         payload: payload,
         attempts: attempts,
         createdAt: DateTime.parse(createdAt),
-        priority: json['priority'] as int? ?? 0,
-        dependsOn: [...?(json['dependsOn'] as List<Object?>?)?.cast<String>()],
-        mergeKey: json['mergeKey'] as String?,
+        priority: priority ?? 0,
+        dependsOn: [...?dependsOn?.cast<String>()],
+        mergeKey: mergeKey,
         retryAt: switch (json['retryAt']) {
           final String text => DateTime.parse(text),
           _ => null,
         },
-        lastError: json['lastError'] as String?,
+        lastError: lastError,
       );
     }
     throw FormatException('Malformed mutation: $json');
@@ -100,6 +111,7 @@ final class Mutation {
     DateTime? retryAt,
     bool clearRetryAt = false,
     String? lastError,
+    List<String>? dependsOn,
   }) =>
       Mutation(
         id: id,
@@ -109,7 +121,7 @@ final class Mutation {
         attempts: attempts ?? this.attempts,
         createdAt: createdAt,
         priority: priority ?? this.priority,
-        dependsOn: dependsOn,
+        dependsOn: dependsOn ?? this.dependsOn,
         mergeKey: mergeKey,
         retryAt: clearRetryAt ? null : retryAt ?? this.retryAt,
         lastError: lastError ?? this.lastError,

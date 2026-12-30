@@ -17,7 +17,10 @@ final class AutoFlush {
           (onError ?? Zone.current.handleUncaughtError)(error, trace);
         });
     if (interval != null) _timer = Timer.periodic(interval, (_) => run());
-    _subscription = trigger?.listen((_) => run());
+    _subscription = trigger?.listen(
+      (_) => run(),
+      onError: onError ?? Zone.current.handleUncaughtError,
+    );
   }
 
   Timer? _timer;
